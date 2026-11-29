@@ -8,6 +8,13 @@ patch fixes things.
 `pnpm release` writes each section from the change notes in `changes/`
 (see [changes/README.md](changes/README.md)). Settings → About shows this file.
 
+## 4.16.0 – 2026-11-28
+
+### Added
+
+- Upcoming releases can schedule several withdrawals at once, each at least your days between withdrawals apart, and TaskMint reminds you of each one. Releases in the wait after each scheduled withdrawal show a lock, and a line marks when the next withdrawal opens; a release too close to another scheduled withdrawal can't be scheduled.
+- On Android, Settings → Notifications can keep a notification up for your next scheduled withdrawal. It appears a time you choose beforehand (1 hour to 3 days), counts down to the withdrawal, and once the withdrawal is ready it stays until you record it, in place of that withdrawal's one-time reminder.
+
 ## 4.15.1 – 2026-11-24
 
 ### Fixed
