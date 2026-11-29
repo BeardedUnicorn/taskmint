@@ -83,6 +83,7 @@ class MainActivity : TauriActivity() {
     // A force stop loses the reminders' alarms, and nothing else sets them
     // again until the phone restarts
     Reminders.restore(this)
+    WithdrawalNotices.restore(this)
     // An update's download reports to this activity's page from now on,
     // one begun under an earlier activity too
     AppUpdate.attach(this) { report ->

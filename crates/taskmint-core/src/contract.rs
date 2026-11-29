@@ -80,6 +80,9 @@ pub const WITHDRAWAL_REMINDER_ID: i32 = 4100;
 /// How many withdrawals can be scheduled at once: one alarm each, from
 /// WITHDRAWAL_REMINDER_ID on (4100 to 4109).
 pub const WITHDRAWAL_REMINDER_SLOTS: i32 = 10;
+/// The phone's persistent notification about the next scheduled withdrawal
+/// (Settings → Notifications): one at a time, so one id.
+pub const WITHDRAWAL_NOTICE_ID: i32 = 4140;
 pub const LONG_RUN_REMINDER_ID: i32 = 4110;
 pub const DAILY_SUMMARY_ID: i32 = 4120;
 /// The daily goal's milestones: this id for 50%, then the next three for
@@ -316,6 +319,9 @@ mod tests {
         // The withdrawal alarms stop before the long-run one
         assert_eq!(WITHDRAWAL_REMINDER_SLOTS, 10);
         const { assert!(WITHDRAWAL_REMINDER_ID + WITHDRAWAL_REMINDER_SLOTS <= LONG_RUN_REMINDER_ID) };
+        // After the goal milestones' four
+        assert_eq!(WITHDRAWAL_NOTICE_ID, 4140);
+        const { assert!(GOAL_MILESTONE_ID + 4 <= WITHDRAWAL_NOTICE_ID) };
         assert_eq!(
             [
                 launch::START_WORK,

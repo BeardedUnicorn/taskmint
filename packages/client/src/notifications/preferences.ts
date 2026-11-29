@@ -12,6 +12,10 @@ export const NOTIFICATION_PREFERENCES_KEY = 'notificationPreferences';
 
 const flag = (fallback: boolean) => z.boolean().default(fallback).catch(fallback);
 
+/** How long before the next scheduled withdrawal a phone's persistent notification about it appears. */
+export const WITHDRAWAL_NOTICE_HOURS = [1, 3, 6, 12, 24, 48, 72] as const;
+export const DEFAULT_WITHDRAWAL_NOTICE_HOURS = 12;
+
 /** Each field falls back on its own, so one bad value doesn't reset the rest. */
 export const NotificationPreferencesSchema = z.object({
   /** Master switch for OS notifications. */
@@ -32,6 +36,12 @@ export const NotificationPreferencesSchema = z.object({
     .default('18:00')
     .catch('18:00'),
   errorsWhileAway: flag(true),
+  /** A phone keeps a notification up for the next scheduled withdrawal, from withdrawalNoticeHours before it until it's made. */
+  withdrawalNotice: flag(false),
+  withdrawalNoticeHours: z
+    .literal(WITHDRAWAL_NOTICE_HOURS)
+    .default(DEFAULT_WITHDRAWAL_NOTICE_HOURS)
+    .catch(DEFAULT_WITHDRAWAL_NOTICE_HOURS),
 });
 
 export type NotificationPreferences = z.infer<typeof NotificationPreferencesSchema>;

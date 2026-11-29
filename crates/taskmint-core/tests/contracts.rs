@@ -316,6 +316,11 @@ fn constants() -> Constants {
         json!(WITHDRAWAL_REMINDER_SLOTS),
     );
     out.value(
+        "The id of the phone's persistent notification about the next scheduled withdrawal.",
+        "WITHDRAWAL_NOTICE_ID",
+        json!(WITHDRAWAL_NOTICE_ID),
+    );
+    out.value(
         "The id of the phone's long-run reminder alarm.",
         "LONG_RUN_REMINDER_ID",
         json!(LONG_RUN_REMINDER_ID),

@@ -2,7 +2,11 @@ import { ReactNode } from 'react';
 import { Box, Button, Divider, MenuItem, Stack, Switch, TextField, Typography } from '@mui/material';
 import { NotificationsActive as NotificationsIcon, Send as SendIcon } from '@mui/icons-material';
 import { SettingsSection } from './SettingsSection';
-import { useNotificationPreferences, NotificationPreferences } from '../../../notifications/preferences';
+import {
+  useNotificationPreferences,
+  NotificationPreferences,
+  WITHDRAWAL_NOTICE_HOURS,
+} from '../../../notifications/preferences';
 import { useNotification } from '../../../contexts/NotificationContext';
 import { getBackend } from '../../../backend';
 import { askToNotify } from '../../../hooks/useAskToNotify';
@@ -11,7 +15,17 @@ import { LONG_RUN_HOUR_OPTIONS } from './InactivitySettingsSection';
 import { DEFAULT_INACTIVITY_SETTINGS } from '../../../types/timer';
 import type { Platform } from '../../../backend/types';
 
-type CategoryKey = Exclude<keyof NotificationPreferences, 'desktopEnabled' | 'sound' | 'dailySummaryTime'>;
+type CategoryKey = Exclude<
+  keyof NotificationPreferences,
+  'desktopEnabled' | 'sound' | 'dailySummaryTime' | 'withdrawalNoticeHours'
+>;
+
+/** "1 hour before", "2 days before" */
+export function noticeLeadLabel(hours: number): string {
+  const days = hours / 24;
+  if (Number.isInteger(days)) return `${days} day${days === 1 ? '' : 's'} before`;
+  return `${hours} hour${hours === 1 ? '' : 's'} before`;
+}
 
 interface RowProps {
   label: string;
@@ -81,6 +95,14 @@ const REMINDERS: Kind[] = [
     key: 'goalMilestones',
     label: 'Daily goal milestones',
     description: 'Halfway, 75%, goal reached, and well past it.',
+  },
+  {
+    key: 'withdrawalNotice',
+    label: 'Persistent withdrawal notification',
+    description:
+      "Keeps a notification about your next scheduled withdrawal, counting down to it, and keeps it once it's ready until you record it.",
+    // Only a phone keeps a notification up with the app closed
+    sendable: platform => platform.notifications.setWithdrawalNotice !== undefined,
   },
 ];
 
@@ -176,6 +198,28 @@ export function NotificationSettingsSection() {
     </TextField>
   );
 
+  const noticeHours = (
+    <TextField
+      select
+      size="small"
+      label="Show it"
+      value={preferences.withdrawalNoticeHours}
+      disabled={off || !preferences.withdrawalNotice}
+      onChange={event =>
+        updatePreferences({
+          withdrawalNoticeHours: Number(event.target.value) as NotificationPreferences['withdrawalNoticeHours'],
+        })
+      }
+      sx={{ mt: 1.5, width: 180 }}
+    >
+      {WITHDRAWAL_NOTICE_HOURS.map(hours => (
+        <MenuItem key={hours} value={hours}>
+          {noticeLeadLabel(hours)}
+        </MenuItem>
+      ))}
+    </TextField>
+  );
+
   const sendTest = () => {
     askToNotify();
     notify({
@@ -224,6 +268,7 @@ export function NotificationSettingsSection() {
             onChange={checked => updatePreferences({ [key]: checked })}
           >
             {longRun && longRunHours}
+            {key === 'withdrawalNotice' && noticeHours}
           </SettingRow>
         );
       })}

@@ -267,6 +267,14 @@ describe('createTauriBackend', () => {
       notifications.schedule!({ id: 4100, atMs, kind: 'withdrawalReady', title: 'Withdrawal ready', body: '$80.00' })
     ).resolves.toBe(true);
     await notifications.cancel!(4100);
+    const notice = {
+      showFromMs: atMs - 3_600_000,
+      dueMs: atMs,
+      upcoming: { title: 'Next withdrawal', body: 'Thu, Nov 12, 6:25 PM · $80.00' },
+      ready: { title: 'Withdrawal ready', body: '$80.00 is ready to withdraw.' },
+    };
+    await notifications.setWithdrawalNotice!(notice);
+    await notifications.setWithdrawalNotice!(null);
     notifications.askPermission!();
 
     expect(dispatched()).toEqual([
@@ -281,10 +289,13 @@ describe('createTauriBackend', () => {
         },
       ],
       ['cancel_notification', { id: 4100 }],
+      ['set_withdrawal_notice', { notice }],
+      ['set_withdrawal_notice', { notice: null }],
       ['ask_to_notify'],
     ]);
-    // A desktop has nothing to ask
+    // A desktop has nothing to ask, nor a notice to keep up
     expect(platform.notifications.askPermission).toBeUndefined();
+    expect(platform.notifications.setWithdrawalNotice).toBeUndefined();
   });
 
   it('on Android, hands Rust what MainActivity says opened the app, before taking what it opens', async () => {

@@ -10,6 +10,7 @@
 use crate::files;
 use crate::google_sign_in::{self, ColorMode, GoogleClient};
 use crate::notifications::{self, Origin};
+use crate::platform::WithdrawalNotice;
 use crate::state::AppState;
 use crate::updates;
 use chrono::{DateTime, Utc};
@@ -67,6 +68,11 @@ enum Shell {
     /// Takes back the notification set with `id`.
     CancelNotification {
         id: i32,
+    },
+    /// Sets the phone's persistent notification about the next scheduled
+    /// withdrawal, or takes it down (null or absent).
+    SetWithdrawalNotice {
+        notice: Option<WithdrawalNotice>,
     },
     /// Asks the user to let the app notify (a phone), when they set up
     /// something that notifies: their first work, a withdrawal reminder, a
@@ -160,7 +166,7 @@ enum Shell {
     GetAppInfo {},
 }
 
-const SHELL_COMMANDS: [&str; 32] = [
+const SHELL_COMMANDS: [&str; 33] = [
     "set_idle_settings",
     "get_idle_support",
     "get_idle_pause",
@@ -170,6 +176,7 @@ const SHELL_COMMANDS: [&str; 32] = [
     "show_desktop_notification",
     "schedule_notification",
     "cancel_notification",
+    "set_withdrawal_notice",
     "ask_to_notify",
     "take_opened_notification",
     "notification_action",
@@ -251,6 +258,10 @@ fn run_shell(state: &AppState, shell: Shell) -> Result<Value, String> {
         } => reply(notifications::schedule(state, kind, id, at, &title, &body)),
         Shell::CancelNotification { id } => {
             notifications::cancel(state, id);
+            Value::Null
+        }
+        Shell::SetWithdrawalNotice { notice } => {
+            notifications::set_withdrawal_notice(state, notice.as_ref())?;
             Value::Null
         }
         Shell::AskToNotify {} => {
@@ -532,6 +543,55 @@ mod tests {
             Ok(Value::Null)
         );
         assert_eq!(f.platform.recorded().cancelled, [4100]);
+    }
+
+    #[test]
+    fn the_app_sets_the_withdrawal_notice_and_takes_it_down() {
+        let f = fixture();
+        let notice = json!({
+            "notice": {
+                "showFromMs": 1000,
+                "dueMs": 2000,
+                "upcoming": { "title": "Next withdrawal", "body": "Fri, Dec 4, 9:00 PM · ~$270" },
+                "ready": { "title": "Withdrawal ready", "body": "~$270 is ready to withdraw." }
+            }
+        });
+        assert_eq!(
+            run(&f, "set_withdrawal_notice", notice.clone()),
+            Ok(Value::Null)
+        );
+        assert_eq!(run(&f, "set_withdrawal_notice", json!({})), Ok(Value::Null));
+        let set = f.platform.recorded().withdrawal_notices.clone();
+        assert_eq!(set.len(), 2);
+        let first = set[0].clone().expect("set");
+        assert_eq!(
+            (
+                first.show_from_ms,
+                first.due_ms,
+                first.upcoming.title,
+                first.ready.body
+            ),
+            (
+                1000,
+                2000,
+                "Next withdrawal".to_string(),
+                "~$270 is ready to withdraw.".to_string()
+            )
+        );
+        assert_eq!(set[1], None);
+
+        // System notifications off take it down
+        f.state
+            .with_notification_prefs_mut(|prefs| prefs.desktop_enabled = false);
+        run(&f, "set_withdrawal_notice", notice.clone()).unwrap();
+        assert_eq!(f.platform.recorded().withdrawal_notices[2], None);
+
+        // A failure reaches the app, which tries again
+        f.platform.fail("withdrawal_notice");
+        assert_eq!(
+            run(&f, "set_withdrawal_notice", notice),
+            Err("withdrawal_notice failed".to_string())
+        );
     }
 
     #[test]

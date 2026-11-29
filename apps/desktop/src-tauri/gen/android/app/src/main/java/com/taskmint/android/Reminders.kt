@@ -211,8 +211,10 @@ class RemindersRestore : BroadcastReceiver() {
     when (intent.action) {
       Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
         Reminders.restore(context)
-        // The system dropped the running timer's notification with the rest
+        // The system dropped the running timer's notification with the rest,
+        // and the withdrawal's with its alarms
         TimerNotices.restore(context)
+        WithdrawalNotices.restore(context)
         // and the alarms that keep its figures and the widgets' current
         // (a widget's own restart sets them too, but there may be none)
         Widgets.scheduleRefresh(context)
@@ -239,6 +241,19 @@ class ReminderIdArgs {
   var id: Int = 0
 }
 
+/** The withdrawal notice, as os.rs sends it ([WithdrawalNotice]). */
+@InvokeArg
+class WithdrawalNoticeArgs {
+  var id: Int = 0
+  var showFromMs: Long = 0
+  var dueMs: Long = 0
+  var upcomingTitle: String = ""
+  var upcomingBody: String = ""
+  var readyTitle: String = ""
+  var readyBody: String = ""
+  var channel: String = ""
+}
+
 /** The running timer's notification, as os.rs sends it ([TimerNotice]). */
 @InvokeArg
 class TimerNoticeArgs {
@@ -249,7 +264,8 @@ class TimerNoticeArgs {
 /**
  * How the shell reaches TaskMint's own notifications (os.rs,
  * `reminders_plugin`): it sets and takes back reminders, and shows the
- * running timer's ([TimerNotices]).
+ * running timer's ([TimerNotices]) and the next withdrawal's
+ * ([WithdrawalNotices]).
  */
 @TauriPlugin
 class RemindersPlugin(private val activity: Activity) : Plugin(activity) {
@@ -281,6 +297,31 @@ class RemindersPlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun clearTimerNotice(invoke: Invoke) {
     TimerNotices.clear(activity)
+    invoke.resolve()
+  }
+
+  @Command
+  fun setWithdrawalNotice(invoke: Invoke) {
+    val args = invoke.parseArgs(WithdrawalNoticeArgs::class.java)
+    WithdrawalNotices.set(
+      activity,
+      WithdrawalNotice(
+        args.id,
+        args.showFromMs,
+        args.dueMs,
+        args.upcomingTitle,
+        args.upcomingBody,
+        args.readyTitle,
+        args.readyBody,
+        args.channel,
+      ),
+    )
+    invoke.resolve()
+  }
+
+  @Command
+  fun clearWithdrawalNotice(invoke: Invoke) {
+    WithdrawalNotices.clear(activity)
     invoke.resolve()
   }
 }

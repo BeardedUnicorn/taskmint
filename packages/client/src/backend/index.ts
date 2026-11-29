@@ -10,6 +10,7 @@ export type {
   Platform,
   SavedFile,
   WidgetSnapshot,
+  WithdrawalNotice,
 } from './types';
 export { getBackend, setBackend } from './registry';
 export { useBackendEvent } from './useBackendEvent';

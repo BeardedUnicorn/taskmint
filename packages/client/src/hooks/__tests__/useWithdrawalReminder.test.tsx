@@ -8,10 +8,12 @@ import { readLocal, writeLocal } from '../../utils/localStore';
 import { NOTIFICATION_PREFERENCES_KEY } from '../../notifications/preferences';
 import { WithdrawalReminder } from '../../utils/withdrawals';
 import {
+  WITHDRAWAL_NOTICE_SENT_KEY,
   WITHDRAWAL_REMINDER_ALARM_IDS,
   WITHDRAWAL_REMINDER_ALARM_KEY,
   WITHDRAWAL_REMINDER_SENT_KEY,
   useWithdrawalReminder,
+  withdrawalNotice,
   withdrawalReminderMessage,
 } from '../useWithdrawalReminder';
 
@@ -395,6 +397,121 @@ describe('useWithdrawalReminder', () => {
       expect(fakeBackend().platform.notifications.cancel).toHaveBeenCalledTimes(1);
       expect(fakeBackend().platform.notifications.cancel).toHaveBeenCalledWith(FIRST_ALARM);
       expect(alarms()).toEqual({ [SECOND_ALARM]: second });
+    });
+  });
+
+  describe("where it's a phone's persistent notice", () => {
+    const later = reminder({ id: 's2', dueMs: DUE + 72 * HOUR });
+    const notice = (next = reminder(), hours = 12) => withdrawalNotice(next, hours);
+    const noticeOn = (updates = {}) =>
+      act(() => writeLocal(NOTIFICATION_PREFERENCES_KEY, { withdrawalNotice: true, ...updates }, {}));
+
+    beforeEach(() => {
+      vi.setSystemTime(DUE - 24 * HOUR);
+      fakeBackend().platform.notifications.schedule.mockResolvedValue(true);
+    });
+
+    it('counts down to the next withdrawal from the chosen hours before, then says it is ready', () => {
+      expect(notice()).toEqual({
+        showFromMs: DUE - 12 * HOUR,
+        dueMs: DUE,
+        upcoming: { title: 'Next withdrawal', body: 'Thu, Nov 12, 6:25 PM · $1,234.50' },
+        ready: { title: 'Withdrawal ready', body: MESSAGE },
+      });
+      // With no withdrawal recorded there's no amount to say
+      expect(notice(reminder({ amount: null }), 1)).toMatchObject({
+        showFromMs: DUE - HOUR,
+        upcoming: { body: 'Thu, Nov 12, 6:25 PM' },
+        ready: { body: 'The withdrawal you scheduled is ready.' },
+      });
+    });
+
+    it('sets it for the next one in place of its reminder, once, and leaves the later ones theirs', () => {
+      const { schedule, setWithdrawalNotice } = fakeBackend().platform.notifications;
+      noticeOn({ withdrawalNoticeHours: 24 });
+      const { rerender } = renderReminder([reminder(), later]);
+      expect(setWithdrawalNotice).toHaveBeenCalledTimes(1);
+      expect(setWithdrawalNotice).toHaveBeenCalledWith(notice(reminder(), 24));
+      expect(readLocal(WITHDRAWAL_NOTICE_SENT_KEY, null)).toBe(JSON.stringify(notice(reminder(), 24)));
+      // The later one keeps its reminder; the next one has none
+      expect(schedule).toHaveBeenCalledTimes(1);
+      expect(schedule).toHaveBeenCalledWith(expect.objectContaining({ id: FIRST_ALARM, atMs: DUE + 72 * HOUR }));
+
+      rerender();
+      renderReminder([reminder(), later]).unmount();
+      expect(setWithdrawalNotice).toHaveBeenCalledTimes(1);
+    });
+
+    it("takes back the next one's reminder when it's switched on, and gives it back when it's off", async () => {
+      const { schedule, cancel, setWithdrawalNotice } = fakeBackend().platform.notifications;
+      renderReminder([reminder()]);
+      expect(schedule).toHaveBeenCalledTimes(1);
+      expect(setWithdrawalNotice).not.toHaveBeenCalled();
+
+      noticeOn();
+      expect(cancel).toHaveBeenCalledWith(FIRST_ALARM);
+      expect(setWithdrawalNotice).toHaveBeenLastCalledWith(notice());
+
+      act(() => writeLocal(NOTIFICATION_PREFERENCES_KEY, { withdrawalNotice: false }, {}));
+      expect(setWithdrawalNotice).toHaveBeenLastCalledWith(null);
+      expect(readLocal(WITHDRAWAL_NOTICE_SENT_KEY, null)).toBeNull();
+      expect(schedule).toHaveBeenCalledTimes(2);
+      await act(async () => {});
+    });
+
+    it('takes it down with system notifications off, and once the last withdrawal is made', () => {
+      const { setWithdrawalNotice } = fakeBackend().platform.notifications;
+      noticeOn();
+      const { shown, rerender } = renderReminder([reminder()]);
+      act(() => writeLocal(NOTIFICATION_PREFERENCES_KEY, { withdrawalNotice: true, desktopEnabled: false }, {}));
+      expect(setWithdrawalNotice).toHaveBeenLastCalledWith(null);
+
+      noticeOn({ desktopEnabled: true });
+      expect(setWithdrawalNotice).toHaveBeenLastCalledWith(notice());
+      shown.reminders = [];
+      rerender();
+      expect(setWithdrawalNotice).toHaveBeenLastCalledWith(null);
+      expect(setWithdrawalNotice).toHaveBeenCalledTimes(4);
+    });
+
+    it('moves on to the next one, and follows a new amount', () => {
+      const { setWithdrawalNotice } = fakeBackend().platform.notifications;
+      noticeOn();
+      const { shown, rerender } = renderReminder([reminder(), later]);
+      shown.reminders = [reminder({ amount: createMockAmount({ actualCents: 200000 }) }), later];
+      rerender();
+      expect(setWithdrawalNotice).toHaveBeenLastCalledWith(
+        expect.objectContaining({ upcoming: { title: 'Next withdrawal', body: 'Thu, Nov 12, 6:25 PM · $2,000.00' } })
+      );
+      shown.reminders = [later];
+      rerender();
+      expect(setWithdrawalNotice).toHaveBeenLastCalledWith(notice(later));
+    });
+
+    it('waits for the numbers to load, and sends nothing when there was nothing to take down', () => {
+      const { setWithdrawalNotice } = fakeBackend().platform.notifications;
+      noticeOn();
+      const { shown, rerender } = renderReminder([reminder({ amount: createMockAmount() })], true);
+      renderReminder([]);
+      expect(setWithdrawalNotice).not.toHaveBeenCalled();
+
+      shown.isLoading = false;
+      rerender();
+      expect(setWithdrawalNotice).toHaveBeenCalledTimes(1);
+    });
+
+    it('tries again next time when it could not be set', async () => {
+      const { setWithdrawalNotice } = fakeBackend().platform.notifications;
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      setWithdrawalNotice.mockRejectedValueOnce('no plugin');
+      noticeOn();
+      renderReminder([reminder()]).unmount();
+      await act(async () => {});
+      expect(warn).toHaveBeenCalledWith("Failed to set the withdrawal's notification:", 'no plugin');
+      expect(readLocal(WITHDRAWAL_NOTICE_SENT_KEY, null)).toBeNull();
+
+      renderReminder([reminder()]);
+      expect(setWithdrawalNotice).toHaveBeenCalledTimes(2);
     });
   });
 });

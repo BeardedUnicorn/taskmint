@@ -32,6 +32,16 @@ describe('notification preferences', () => {
     expect(parseNotificationPreferences([true])).toEqual(DEFAULT_NOTIFICATION_PREFERENCES);
   });
 
+  it("keeps a phone's withdrawal notice off, 12 hours ahead, until chosen, and only a listed lead time", () => {
+    expect(DEFAULT_NOTIFICATION_PREFERENCES).toMatchObject({ withdrawalNotice: false, withdrawalNoticeHours: 12 });
+    expect(parseNotificationPreferences({ withdrawalNotice: true, withdrawalNoticeHours: 48 })).toMatchObject({
+      withdrawalNotice: true,
+      withdrawalNoticeHours: 48,
+    });
+    expect(parseNotificationPreferences({ withdrawalNoticeHours: 5 }).withdrawalNoticeHours).toBe(12);
+    expect(parseNotificationPreferences({ withdrawalNoticeHours: '24' }).withdrawalNoticeHours).toBe(12);
+  });
+
   it('saves updates on top of what is stored', () => {
     const { result } = renderHook(() => useNotificationPreferences());
     act(() => result.current[1]({ sound: true }));

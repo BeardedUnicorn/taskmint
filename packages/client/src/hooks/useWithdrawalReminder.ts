@@ -12,23 +12,31 @@
  *   times and on every check after (each minute, and when the window comes
  *   back), so a computer that was asleep or closed then sends them once
  *   TaskMint runs.
- * - Neither happens while the work logs and sessions are still loading, so
- *   the amount it says is never short.
+ * - Where a phone can keep a notification up and the user asked for it
+ *   (Settings → Notifications), the next scheduled withdrawal gets a
+ *   persistent one instead of its reminder: from the chosen hours before,
+ *   counting down to it, then saying it's ready until it's made. The system
+ *   changes it at its times, so it does with the app closed too.
+ * - None of this happens while the work logs and sessions are still loading,
+ *   so the amount it says is never short.
  */
 
 import { useEffect, useMemo } from 'react';
 import { WITHDRAWAL_REMINDER_ID, WITHDRAWAL_REMINDER_SLOTS } from '@taskmint/contracts';
-import { getBackend } from '../backend';
+import { getBackend, type WithdrawalNotice } from '../backend';
 import { useNotification } from '../contexts/NotificationContext';
 import { useNotificationPreferences } from '../notifications/preferences';
 import type { NotifyOptions } from '../notifications/types';
 import { formatCents, formatWholeCents } from '../utils/payoutCalculator';
+import { formatWeekdayDateTime } from '../utils/locale';
 import { readLocal, writeLocal } from '../utils/localStore';
 import { WithdrawalReminder } from '../utils/withdrawals';
 import { usePayoutData } from './usePayoutData';
 
 /** The reminders (`id@dueMs`) this device showed, or found their alarms had, latest last. */
 export const WITHDRAWAL_REMINDER_SENT_KEY = 'withdrawalReminderSent';
+/** The withdrawal notice this device last set (its JSON), or null for none. */
+export const WITHDRAWAL_NOTICE_SENT_KEY = 'withdrawalNoticeSent';
 /** The alarms this device set, by alarm id (`id@dueMs|text`), or null for none. */
 export const WITHDRAWAL_REMINDER_ALARM_KEY = 'withdrawalReminderAlarm';
 /** The alarms' ids, one per scheduled withdrawal: setting one again replaces it (a tap reports it, which says it's about Payouts). */
@@ -41,18 +49,37 @@ const CHECK_INTERVAL_MS = 60_000;
 /** How many sent reminders are remembered: twice as many as can be scheduled. */
 const SENT_KEPT = 2 * WITHDRAWAL_REMINDER_SLOTS;
 
+const HOUR_MS = 3_600_000;
+
 /**
- * "~$1,235 is ready to withdraw." Estimates in whole dollars: they move with
- * tracked time, and a phone's alarm is set again whenever the text changes.
+ * "~$1,235", or null with no withdrawal recorded. Estimates in whole
+ * dollars: they move with tracked time, and a phone's alarm or notice is
+ * set again whenever the text changes.
  */
+function reminderTotal({ amount }: WithdrawalReminder): string | null {
+  if (amount === null) return null;
+  return amount.estimatedCents > 0 ? `~${formatWholeCents(amount.totalCents)}` : formatCents(amount.totalCents);
+}
+
+/** "~$1,235 is ready to withdraw." */
 export function withdrawalReminderMessage(reminder: WithdrawalReminder): string {
-  const { amount } = reminder;
-  if (amount === null) return 'The withdrawal you scheduled is ready.';
-  const total = amount.estimatedCents > 0 ? `~${formatWholeCents(amount.totalCents)}` : formatCents(amount.totalCents);
-  return `${total} is ready to withdraw.`;
+  const total = reminderTotal(reminder);
+  return total === null ? 'The withdrawal you scheduled is ready.' : `${total} is ready to withdraw.`;
 }
 
 const TITLE = 'Withdrawal ready';
+
+/** The persistent notification about `next`, from `hours` before it's due: "Fri, Dec 4, 9:00 PM · ~$270", then ready. */
+export function withdrawalNotice(next: WithdrawalReminder, hours: number): WithdrawalNotice {
+  const total = reminderTotal(next);
+  const when = formatWeekdayDateTime(next.dueMs);
+  return {
+    showFromMs: next.dueMs - hours * HOUR_MS,
+    dueMs: next.dueMs,
+    upcoming: { title: 'Next withdrawal', body: total === null ? when : `${when} · ${total}` },
+    ready: { title: TITLE, body: withdrawalReminderMessage(next) },
+  };
+}
 
 /** A reminder as the effects need it. */
 interface Due {
@@ -124,9 +151,12 @@ function alarmIds(dues: Due[], alarms: Alarms): Map<string, number> {
 export function useWithdrawalReminder(): void {
   const { reminders, isLoading } = usePayoutData();
   const { notify } = useNotification();
-  const [{ desktopEnabled }] = useNotificationPreferences();
-  const { schedule, cancel } = getBackend().platform.notifications;
+  const [{ desktopEnabled, withdrawalNotice: noticeWanted, withdrawalNoticeHours }] = useNotificationPreferences();
+  const { schedule, cancel, setWithdrawalNotice } = getBackend().platform.notifications;
   const setsAlarms = Boolean(schedule && cancel);
+  // The next one gets the persistent notice in place of its reminder
+  const noticeOn = Boolean(setWithdrawalNotice) && desktopEnabled && noticeWanted && reminders.length > 0;
+  const notice = noticeOn ? JSON.stringify(withdrawalNotice(reminders[0], withdrawalNoticeHours)) : null;
 
   // The same reminders are the same list, however often the numbers are worked out again
   const signature = JSON.stringify(
@@ -171,7 +201,7 @@ export function useWithdrawalReminder(): void {
   useEffect(() => {
     if (!schedule || !cancel || isLoading) return;
     const armed = readAlarms();
-    const wanted = desktopEnabled ? dues : [];
+    const wanted = desktopEnabled ? dues.slice(noticeOn ? 1 : 0) : [];
     const ids = alarmIds(wanted, armed);
     const kept = new Set(ids.values());
     const alarms: Alarms = {};
@@ -217,5 +247,18 @@ export function useWithdrawalReminder(): void {
       writeSent([...sent, ...late.map(due => due.key)]);
       for (const due of late) notify(reminderNotice(due.message));
     }
-  }, [schedule, cancel, isLoading, dues, desktopEnabled, notify]);
+  }, [schedule, cancel, isLoading, dues, desktopEnabled, noticeOn, notify]);
+
+  // The phone's persistent notice, set again only when it changes
+  useEffect(() => {
+    if (!setWithdrawalNotice || isLoading) return;
+    const sent = readLocal<string | null>(WITHDRAWAL_NOTICE_SENT_KEY, null);
+    if (sent === notice) return;
+    writeLocal<string | null>(WITHDRAWAL_NOTICE_SENT_KEY, notice, null);
+    setWithdrawalNotice(notice === null ? null : (JSON.parse(notice) as WithdrawalNotice)).catch(error => {
+      // Tried again next time
+      writeLocal<string | null>(WITHDRAWAL_NOTICE_SENT_KEY, sent, null);
+      console.warn("Failed to set the withdrawal's notification:", error);
+    });
+  }, [setWithdrawalNotice, isLoading, notice]);
 }
