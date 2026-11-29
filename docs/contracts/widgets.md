@@ -68,7 +68,8 @@ snapshot says:
   those not archived: what Start begins. `null` before any has been used.
 - `timer.perHourCents`, `start.perHourCents`: what today's money grows by an
   hour while that task's timer runs; `null` when it doesn't grow with it (no
-  rate, or the day's money for the task is the site's).
+  rate, or the task's work-log import for the day covers the timer: it began
+  before the site's reported time ends).
 - `today.moneyCents`: today's money in cents while it stands still; `null`
   while it grows (`today.earning` has it then).
 

@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { Task } from '../../types/task';
 import { TaskSession, TimerInstance, TimerState } from '../../types/timer';
-import { WorkLogEntry } from '../../types/workLog';
+import { WORKLOG_IMPORT_SOURCE, WorkLogEntry } from '../../types/workLog';
 import {
   buildPayoutCells,
   buildReleaseEvents,
@@ -112,10 +112,13 @@ function makeCell(overrides: Partial<PayoutDayCell> = {}): PayoutDayCell {
 }
 
 describe('buildPayoutCells', () => {
-  it('lets a timed import replace the estimate for its (task, day)', () => {
-    const tracked = makeInstance(); // 2h tracked on 8/26
+  it('lets a timed import replace the estimate of the time it reported', () => {
+    const tracked = makeInstance(); // 2h tracked on 8/26, 10 AM to noon
     const sessions = [makeSession({ timerInstances: [tracked] })];
-    const cells = buildPayoutCells([makeEntry()], sessions, [makeTask()], 7, NOW_MS);
+    // Reported at 2 PM, after the timer began: the import covers it
+    const reportedMs = new Date(2026, 7, 26, 14, 0).getTime();
+    const entry = makeEntry({ createdAt: new Date(reportedMs).toISOString() });
+    const cells = buildPayoutCells([entry], sessions, [makeTask()], 7, NOW_MS);
 
     expect(cells).toHaveLength(1);
     expect(cells[0].actualCents).toBe(30000);
@@ -123,8 +126,71 @@ describe('buildPayoutCells', () => {
     expect(cells[0].isEstimate).toBe(false);
     expect(cells[0].trackedMs).toBe(2 * 3_600_000);
     expect(cells[0].importedMinutes).toBe(240);
+    expect(cells[0].importedUntilMs).toBe(reportedMs);
+    expect(cells[0].estimateRelease).toBeUndefined();
     expect(cells[0].releaseDay).toBe(dayStr(2026, 9, 2));
     expect(cells[0].statuses).toEqual(['Pending Approval']);
+  });
+
+  it('adds an estimate for time tracked after the import, released after its own last timer', () => {
+    // The site reported the morning at noon; its session is the import's own
+    const reportedMs = new Date(2026, 7, 26, 12, 0).getTime();
+    const entry = makeEntry({ createdAt: new Date(reportedMs).toISOString() });
+    const imported = makeSession({
+      id: 'imported',
+      source: WORKLOG_IMPORT_SOURCE,
+      hourlyRate: 75,
+      timerInstances: [makeInstance({ id: 'reported', startTime: new Date(2026, 7, 26, 8, 0).toISOString() })],
+    });
+    // Then an hour from 1 PM, and half an hour from noon exactly
+    const afternoon = makeSession({
+      id: 'afternoon',
+      timerInstances: [
+        makeInstance({
+          id: 'later',
+          startTime: new Date(2026, 7, 26, 13, 0).toISOString(),
+          endTime: new Date(2026, 7, 26, 14, 0).toISOString(),
+          duration: 3_600_000,
+        }),
+        makeInstance({
+          id: 'atNoon',
+          startTime: new Date(reportedMs).toISOString(),
+          endTime: new Date(2026, 7, 26, 12, 30).toISOString(),
+          duration: 1_800_000,
+        }),
+      ],
+    });
+
+    const [cell] = buildPayoutCells([entry], [imported, afternoon], [makeTask()], 7, NOW_MS);
+
+    expect(cell).toMatchObject({
+      actualCents: 30000,
+      estimatedCents: 11250,
+      // A day the site paid for: its statuses, not an estimate's
+      isEstimate: false,
+      trackedMs: 2 * 3_600_000 + 3_600_000 + 1_800_000,
+      importedUntilMs: reportedMs,
+      // The import's release, and the estimate's a week after 2 PM
+      releaseIso: new Date(2026, 8, 2, 12, 0).toISOString(),
+      estimateRelease: {
+        releaseDay: dayStr(2026, 9, 2),
+        releaseTime: '2:00 PM',
+        releaseIso: new Date(2026, 8, 2, 14, 0).toISOString(),
+      },
+    });
+    expect(formatPayoutAmount(cell.actualCents, cell.estimatedCents)).toBe('$300.00 + ~$112.50');
+  });
+
+  it("adds nothing for an import whose report time can't be read", () => {
+    const later = makeInstance({ startTime: new Date(2026, 7, 26, 20, 0).toISOString() });
+    const [cell] = buildPayoutCells(
+      [makeEntry(), makeEntry({ id: 'odd', createdAt: 'not a date' })],
+      [makeSession({ timerInstances: [later] })],
+      [makeTask()],
+      7,
+      NOW_MS
+    );
+    expect(cell).toMatchObject({ actualCents: 60000, estimatedCents: 0, importedUntilMs: Number.POSITIVE_INFINITY });
   });
 
   it('estimates from tracked time and rate when a day has no import', () => {
@@ -452,6 +518,17 @@ describe('buildReleaseEvents', () => {
     expect(events[1].reportedMs).toBeUndefined();
     expect(events[2].workDay).toBe(cells[0].workDay);
     expect(events[2].reportedMs).toBeUndefined();
+  });
+
+  it("releases an estimate beside a day's import at its own time, apart from the import's", () => {
+    const entry = makeEntry({ createdAt: new Date(2026, 7, 26, 9, 0).toISOString() });
+    const after = makeSession({ timerInstances: [makeInstance()] }); // 10 AM to noon
+    const cells = buildPayoutCells([entry], [after], [makeTask()], 7, NOW_MS);
+
+    expect(buildReleaseEvents(cells, [entry], 7).map(e => [e.releaseIso, e.actualCents, e.estimatedCents])).toEqual([
+      [new Date(2026, 8, 2, 9, 0).toISOString(), 30000, 0],
+      [new Date(2026, 8, 2, 12, 0).toISOString(), 0, 15000],
+    ]);
   });
 });
 

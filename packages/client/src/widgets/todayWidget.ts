@@ -15,11 +15,11 @@ import type { Task } from '../types/task';
 import { TaskSession, TimerInstance, TimerState } from '../types/timer';
 import { earningsForMs, instanceRate } from '../utils/earnings';
 import { formatDurationCompact } from '../utils/formatters';
+import { type PayoutDayCell, earnsEstimate, estimatedTimers } from '../utils/payoutCalculator';
 import { lastUsedByTask } from '../utils/taskOrdering';
 import {
   getInstanceDateString,
   getInstanceElapsedMs,
-  getTimersOnDate,
   instanceTaskId,
   instanceTaskName,
   mostRecentlyPaused,
@@ -48,11 +48,17 @@ function liveTimer(sessions: TaskSession[]): Live | null {
   return last;
 }
 
+/** The task's cell for today, if it has one yet. */
+function todaysCell(payout: Pick<PayoutData, 'cells' | 'today'>, taskId: string): PayoutDayCell | undefined {
+  return payout.cells.find(of => of.taskId === taskId && of.workDay === payout.today);
+}
+
 /**
  * How today's money grows while `live` (begun today) runs, in terms that stay
  * put as it does: what today comes to without the running timer, the timer's
  * rate, and where its time counts from. Null when the money doesn't grow with
- * it: no rate, or a day whose money is the site's (a timed import).
+ * it: no rate, or a timer the day's work-log import already covers (begun
+ * before the site's reported time ends: earnsEstimate).
  */
 function earningOf(
   live: Live,
@@ -64,15 +70,15 @@ function earningOf(
 ): WidgetSnapshot['today']['earning'] {
   const taskId = instanceTaskId(live.instance, live.session);
   const rate = instanceRate(live.instance, live.session, tasks);
-  const cell = payout.cells.find(of => of.taskId === taskId && of.workDay === payout.today);
-  if (rate <= 0 || !cell || cell.importedMinutes > 0) return null;
+  const cell = todaysCell(payout, taskId);
+  if (rate <= 0 || !cell) return null;
+  const estimated = estimatedTimers(sessions, taskId, payout.today, cell.importedUntilMs);
+  if (!estimated.some(({ instance }) => instance === live.instance)) return null;
   // The task's other timers today, as the day's estimate adds them up
   let others = 0;
-  for (const session of sessions) {
-    for (const instance of getTimersOnDate(session, payout.today)) {
-      if (instance === live.instance || instanceTaskId(instance, session) !== taskId) continue;
-      others += earningsForMs(getInstanceElapsedMs(instance, payout.nowMs), instanceRate(instance, session, tasks));
-    }
+  for (const { session, instance } of estimated) {
+    if (instance === live.instance) continue;
+    others += earningsForMs(getInstanceElapsedMs(instance, payout.nowMs), instanceRate(instance, session, tasks));
   }
   return {
     baseCents: earnedCents - cell.estimatedCents + Math.round(others * 100),
@@ -83,17 +89,24 @@ function earningOf(
 
 /**
  * What today's money would grow by an hour with a timer on `taskId` at
- * `rate` running: null when it wouldn't grow (no rate, or the task's money
- * today is the site's, from a timed import).
+ * `rate` running, one begun at `startMs` in `session` (null: one Start would
+ * begin now): null when it wouldn't grow (no rate, or the day's work-log
+ * import for the task covers the timer's time: earnsEstimate).
  */
-function growthPerHour(payout: Pick<PayoutData, 'cells' | 'today'>, taskId: string, rate: number): number | null {
-  const cell = payout.cells.find(of => of.taskId === taskId && of.workDay === payout.today);
-  return rate > 0 && !(cell && cell.importedMinutes > 0) ? Math.round(rate * 100) : null;
+function growthPerHour(
+  payout: Pick<PayoutData, 'cells' | 'today'>,
+  taskId: string,
+  rate: number,
+  startMs: number,
+  session: TaskSession | null
+): number | null {
+  const grows = rate > 0 && earnsEstimate(startMs, session, todaysCell(payout, taskId)?.importedUntilMs);
+  return grows ? Math.round(rate * 100) : null;
 }
 
 /** The task used most recently, of those not archived: what a phone's Start button begins. */
 function startTask(
-  payout: Pick<PayoutData, 'cells' | 'today'>,
+  payout: Pick<PayoutData, 'cells' | 'today' | 'nowMs'>,
   sessions: TaskSession[],
   tasks: Task[]
 ): WidgetSnapshot['start'] {
@@ -108,7 +121,7 @@ function startTask(
     latest && {
       taskId: latest.id,
       task: latest.name,
-      perHourCents: growthPerHour(payout, latest.id, latest.hourlyRate ?? 0),
+      perHourCents: growthPerHour(payout, latest.id, latest.hourlyRate ?? 0, payout.nowMs, null),
     }
   );
 }
@@ -131,7 +144,9 @@ export function todayWidget(
     perHourCents: growthPerHour(
       payout,
       instanceTaskId(live.instance, live.session),
-      instanceRate(live.instance, live.session, tasks)
+      instanceRate(live.instance, live.session, tasks),
+      new Date(live.instance.startTime).getTime(),
+      live.session
     ),
   };
 
