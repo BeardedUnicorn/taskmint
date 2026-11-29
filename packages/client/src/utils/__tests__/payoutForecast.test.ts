@@ -56,7 +56,7 @@ function inputs(overrides: Partial<PayoutInputs> = {}): PayoutInputs {
     sessions: [],
     tasks: [createMockTask({ id: 'task-1', hourlyRate: 60 })],
     withdrawals: [],
-    scheduled: null,
+    scheduled: [],
     fundsReleaseDays: 7,
     withdrawalIntervalDays: 3,
     ...overrides,
@@ -274,18 +274,22 @@ describe('buildPayoutForecast', () => {
     expect(twoOnly).toEqual([{ takenAtMs: W, amountCents: 100 }]);
   });
 
-  it('says when the scheduled withdrawal is due', () => {
+  it('says when the soonest scheduled withdrawal is due', () => {
     const releaseMs = releaseOf(created.released);
     const forecast = buildPayoutForecast(
       inputs({
         entries: ledger,
         withdrawals: [withdrawal],
-        scheduled: { id: 'sched', releaseAt: iso(releaseMs), createdAt: iso(W + HOUR) },
+        scheduled: [
+          { id: 'later', releaseAt: iso(releaseMs + 10 * DAY_MS), createdAt: iso(W + HOUR) },
+          { id: 'sched', releaseAt: iso(releaseMs), createdAt: iso(W + HOUR) },
+        ],
       }),
       ZONE
     );
     // Released before withdrawals open again, so it waits for the opening
     expect(forecast.scheduled).toEqual({ releaseMs, dueMs: W + 3 * DAY_MS });
+    expect(buildPayoutForecast(inputs({ entries: ledger, withdrawals: [withdrawal] }), ZONE).scheduled).toBeNull();
   });
 
   it('lists the earnings of the 42 days up to the latest work day', () => {

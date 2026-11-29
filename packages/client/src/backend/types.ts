@@ -54,6 +54,24 @@ export interface LaterNotification {
   body: string;
 }
 
+/** One phase of the withdrawal notice: what it says. */
+export interface WithdrawalNoticeText {
+  title: string;
+  body: string;
+}
+
+/**
+ * The phone's persistent notification about the next scheduled withdrawal.
+ * The system shows it from showFromMs, counting down to dueMs (`upcoming`),
+ * then from dueMs as `ready`, until it's set again or taken back.
+ */
+export interface WithdrawalNotice {
+  showFromMs: number;
+  dueMs: number;
+  upcoming: WithdrawalNoticeText;
+  ready: WithdrawalNoticeText;
+}
+
 export interface NotificationPlatform {
   /** Shows an OS notification; resolves to whether one was shown. */
   show(kind: DesktopKind, title: string, body: string): Promise<boolean>;
@@ -66,6 +84,12 @@ export interface NotificationPlatform {
   schedule?(notification: LaterNotification): Promise<boolean>;
   /** Takes back the notification set with `id`; present along with `schedule`. */
   cancel?(id: number): Promise<void>;
+  /**
+   * Sets the persistent notification about the next scheduled withdrawal, in
+   * place of any before it, or takes it back (null). Absent where the system
+   * can't keep a notification up with the app closed (a desktop, a browser).
+   */
+  setWithdrawalNotice?(notice: WithdrawalNotice | null): Promise<void>;
   /** The preferences for notifications the shell raises itself (the long-run reminder, idle pauses). */
   setPreferences?(preferences: NotificationPreferences): Promise<void>;
   /**

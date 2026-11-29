@@ -4,7 +4,7 @@
 
 use super::{
     AvailableUpdate, DownloadEvent, PickedFile, Platform, SaveDialog, ScheduledNotification,
-    ShownNotification,
+    ShownNotification, WithdrawalNotice,
 };
 use crate::app_menu::model::{Action, AppMenu};
 use crate::timer_notice::TimerNotice;
@@ -29,6 +29,8 @@ pub struct Recorded {
     /// The running timer's notification each time it changed (None: taken
     /// down).
     pub timer_notices: Vec<Option<TimerNotice>>,
+    /// The withdrawal notice each time it was set (None: taken down).
+    pub withdrawal_notices: Vec<Option<WithdrawalNotice>>,
     pub save_dialogs: Vec<SaveDialog>,
     pub open_dialogs: Vec<String>,
     pub folder_dialogs: Vec<String>,
@@ -203,6 +205,12 @@ impl Platform for FakePlatform {
     fn set_timer_notice(&self, notice: Option<&TimerNotice>) -> Result<(), String> {
         self.check("timer_notice")?;
         self.recorded().timer_notices.push(notice.cloned());
+        Ok(())
+    }
+
+    fn set_withdrawal_notice(&self, notice: Option<&WithdrawalNotice>) -> Result<(), String> {
+        self.check("withdrawal_notice")?;
+        self.recorded().withdrawal_notices.push(notice.cloned());
         Ok(())
     }
 

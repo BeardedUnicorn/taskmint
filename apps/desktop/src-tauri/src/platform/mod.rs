@@ -7,7 +7,7 @@ use crate::app_menu::model::{Action, AppMenu};
 use crate::timer_notice::TimerNotice;
 use crate::tray::model::{TrayMenu, TrayStatus};
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -82,6 +82,26 @@ pub struct ScheduledNotification {
     pub opens: Option<MenuCommand>,
 }
 
+/// One phase of the withdrawal notice: what it says.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct NoticeText {
+    pub title: String,
+    pub body: String,
+}
+
+/// The phone's persistent notification about the next scheduled withdrawal
+/// (Settings → Notifications). The system shows `upcoming` from
+/// `show_from_ms`, counting down to `due_ms`, then `ready` from `due_ms`, with
+/// the app closed too, until it's set again or taken back.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WithdrawalNotice {
+    pub show_from_ms: i64,
+    pub due_ms: i64,
+    pub upcoming: NoticeText,
+    pub ready: NoticeText,
+}
+
 /// A newer release the update feed announced (GitHub's latest release).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -130,6 +150,10 @@ pub trait Platform: Send + Sync {
     /// before, or takes it down (None). Only a phone has one; a desktop has
     /// the tray.
     fn set_timer_notice(&self, notice: Option<&TimerNotice>) -> Result<(), String>;
+    /// Sets the persistent notification about the next scheduled withdrawal
+    /// in place of the one set before, or takes it down (None). Only an
+    /// Android phone keeps one up.
+    fn set_withdrawal_notice(&self, notice: Option<&WithdrawalNotice>) -> Result<(), String>;
     /// Where to save; None when the dialog is dismissed.
     fn pick_save_file(&self, dialog: &SaveDialog) -> Option<PickedFile>;
     /// A JSON file to open; None when the dialog is dismissed.

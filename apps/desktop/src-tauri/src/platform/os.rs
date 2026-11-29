@@ -13,7 +13,7 @@
 
 use super::{
     AvailableUpdate, Channel, DownloadEvent, PickedFile, Platform, SaveDialog,
-    ScheduledNotification, ShownNotification,
+    ScheduledNotification, ShownNotification, WithdrawalNotice,
 };
 use crate::app_menu::model::{Action, AppMenu};
 use crate::timer_notice::TimerNotice;
@@ -396,6 +396,65 @@ fn schedule_os_notification(
 #[cfg(target_os = "ios")]
 fn cancel_os_notification(app: &AppHandle, id: i32) -> Result<(), String> {
     app.notification().cancel(vec![id]).map_err(text)
+}
+
+/// What RemindersPlugin's setWithdrawalNotice takes (gen/android:
+/// WithdrawalNotice.kt).
+#[cfg(target_os = "android")]
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WithdrawalNoticeArgs<'a> {
+    id: i32,
+    show_from_ms: i64,
+    due_ms: i64,
+    upcoming_title: &'a str,
+    upcoming_body: &'a str,
+    ready_title: &'a str,
+    ready_body: &'a str,
+    channel: &'a str,
+}
+
+/// The persistent notification about the next scheduled withdrawal on
+/// Android: TaskMint's own (WithdrawalNotice.kt), which keeps it, its alarms
+/// and what it shows, so it changes at its times with the app closed and
+/// comes back after a restart.
+#[cfg(target_os = "android")]
+fn set_os_withdrawal_notice(
+    app: &AppHandle,
+    notice: Option<&WithdrawalNotice>,
+) -> Result<(), String> {
+    let plugin = &app.state::<Reminders>().0;
+    let Some(notice) = notice else {
+        return plugin
+            .run_mobile_plugin::<()>("clearWithdrawalNotice", serde_json::json!({}))
+            .map_err(text);
+    };
+    let args = WithdrawalNoticeArgs {
+        id: taskmint_core::contract::WITHDRAWAL_NOTICE_ID,
+        show_from_ms: notice.show_from_ms,
+        due_ms: notice.due_ms,
+        upcoming_title: &notice.upcoming.title,
+        upcoming_body: &notice.upcoming.body,
+        ready_title: &notice.ready.title,
+        ready_body: &notice.ready.body,
+        channel: channel_id(Channel::Reminders),
+    };
+    plugin
+        .run_mobile_plugin::<()>("setWithdrawalNotice", args)
+        .map_err(text)
+}
+
+/// Only an Android phone keeps a notification up; there's never one to take
+/// down elsewhere.
+#[cfg(not(target_os = "android"))]
+fn set_os_withdrawal_notice(
+    _app: &AppHandle,
+    notice: Option<&WithdrawalNotice>,
+) -> Result<(), String> {
+    match notice {
+        Some(_) => Err("Only an Android phone keeps a withdrawal's notification up.".to_string()),
+        None => Ok(()),
+    }
 }
 
 /// A desktop's reminders are timed by the app while it runs, so the system
@@ -889,6 +948,10 @@ impl Platform for TauriPlatform {
 
     fn set_timer_notice(&self, notice: Option<&TimerNotice>) -> Result<(), String> {
         set_os_timer_notice(&self.app, notice)
+    }
+
+    fn set_withdrawal_notice(&self, notice: Option<&WithdrawalNotice>) -> Result<(), String> {
+        set_os_withdrawal_notice(&self.app, notice)
     }
 
     fn pick_save_file(&self, dialog: &SaveDialog) -> Option<PickedFile> {

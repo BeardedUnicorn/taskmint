@@ -33,7 +33,7 @@ import {
   summarizePayouts,
 } from '../utils/payoutCalculator';
 import type { PayoutInputs } from '../utils/payoutForecast';
-import { DAY_MS, WithdrawalPlan, WithdrawalReminder, planReminder, planWithdrawals } from '../utils/withdrawals';
+import { DAY_MS, WithdrawalPlan, WithdrawalReminder, planReminders, planWithdrawals } from '../utils/withdrawals';
 
 /** After this long without an import, Payouts says its numbers may be out of date. */
 export const STALE_IMPORT_MS = 3 * 24 * 60 * 60 * 1000;
@@ -54,8 +54,8 @@ export interface PayoutData {
   monthGroups: PayoutMonthGroup[];
   /** The next withdrawal; null until one is recorded. */
   plan: WithdrawalPlan | null;
-  /** The withdrawal the user scheduled, against the plan; null for none. */
-  reminder: WithdrawalReminder | null;
+  /** The withdrawals the user scheduled, against the plan and each other, soonest first. */
+  reminders: WithdrawalReminder[];
   lastImport: number | null;
   importIsStale: boolean;
   isEmpty: boolean;
@@ -125,7 +125,10 @@ export function usePayoutDataState(): PayoutData {
     () => planWithdrawals(events, withdrawals, withdrawalIntervalDays * DAY_MS, nowMs),
     [events, withdrawals, withdrawalIntervalDays, nowMs]
   );
-  const reminder = useMemo(() => planReminder(scheduled, plan, events), [scheduled, plan, events]);
+  const reminders = useMemo(
+    () => planReminders(scheduled, plan, events, withdrawalIntervalDays * DAY_MS),
+    [scheduled, plan, events, withdrawalIntervalDays]
+  );
 
   const lastImport = lastImportMs(entries);
   return {
@@ -139,7 +142,7 @@ export function usePayoutDataState(): PayoutData {
     summary,
     monthGroups,
     plan,
-    reminder,
+    reminders,
     lastImport,
     importIsStale: lastImport !== null && nowMs - lastImport > STALE_IMPORT_MS,
     isEmpty: entries.length === 0 && cells.length === 0,

@@ -1,13 +1,14 @@
 /**
  * Payouts' upcoming releases: when imported and estimated money becomes
- * available. A release before the next withdrawal opens is held by the wait
- * between withdrawals: it has a lock, and a line marks where withdrawals
- * open. Choosing a release schedules the next withdrawal for it
- * (ScheduleWithdrawalDialog). A phone lists the releases as rows instead of
- * a table: tap one to schedule.
+ * available. Choosing a release schedules a withdrawal for it
+ * (ScheduleWithdrawalDialog), and several can be, each at least the wait
+ * between withdrawals after the one before it. A release in a wait (after
+ * the last withdrawal, or after a scheduled one) is held: it has a lock, and
+ * a line after it marks where the next withdrawal opens. A phone lists the
+ * releases as rows instead of a table: tap one to schedule.
  */
 
-import { Fragment, useState } from 'react';
+import { Fragment, ReactNode, useState } from 'react';
 import {
   Box,
   Divider,
@@ -27,7 +28,13 @@ import { usePayoutData } from '../../../hooks/usePayoutData';
 import { ReleaseScheduleRow, centsToDollars } from '../../../utils/payoutCalculator';
 import { formatCurrency } from '../../../utils/formatters';
 import { formatWeekdayDate, formatWeekdayDateTime } from '../../../utils/locale';
-import { heldUntilMs, sameReleaseMinute } from '../../../utils/withdrawals';
+import {
+  DAY_MS,
+  WithdrawalOpening,
+  endOfReleaseMinute,
+  releaseSlot,
+  withdrawalOpenings,
+} from '../../../utils/withdrawals';
 import { MONO } from './payoutStyles';
 import { PHONE } from '../../../theme/media';
 import { PHONE_TABLE } from '../../ui/tables/tableStyles';
@@ -57,29 +64,36 @@ function releaseParts(row: ReleaseScheduleRow): string {
     .join(' · ');
 }
 
+/** Where each opening's line goes: before the first row its wait doesn't hold (only with a row above it). */
+function openingLines(schedule: ReleaseScheduleRow[], openings: WithdrawalOpening[]) {
+  return openings
+    .map(opening => {
+      const before = schedule.findIndex(row => endOfReleaseMinute(row.releaseMs) >= opening.atMs);
+      return { ...opening, before: before === -1 ? schedule.length : before };
+    })
+    .filter(line => line.before > 0);
+}
+
 export function ReleaseScheduleTable() {
-  const { schedule, plan, reminder, withdrawalIntervalDays } = usePayoutData();
+  const { schedule, plan, reminders, withdrawalIntervalDays } = usePayoutData();
   const [choosing, setChoosing] = useState<ReleaseScheduleRow | null>(null);
   // A window too narrow for the table gets the rows a phone does
   const compact = useNarrowLayout();
   if (schedule.length === 0) return null;
 
-  const heldUntil = heldUntilMs(plan);
-  const isHeld = (row: ReleaseScheduleRow) => heldUntil !== null && row.releaseMs < heldUntil;
-  // Soonest first, so the held ones come first and the line goes after them
-  const heldCount = schedule.filter(isHeld).length;
-  const opening = heldUntil === null ? '' : formatWeekdayDateTime(heldUntil);
+  const intervalMs = withdrawalIntervalDays * DAY_MS;
+  const slots = schedule.map(row => releaseSlot(row.releaseMs, plan, reminders, intervalMs));
+  const anyHeld = slots.some(slot => slot.heldUntilMs !== null);
+  const lines = openingLines(schedule, withdrawalOpenings(plan, reminders));
   const every = `${withdrawalIntervalDays} day${withdrawalIntervalDays === 1 ? '' : 's'}`;
-  // The reminder is for the row's whole minute, whichever of its releases was chosen
-  const isScheduled = (row: ReleaseScheduleRow) =>
-    reminder != null && sameReleaseMinute(reminder.releaseMs, row.releaseMs);
-  const scheduleLabel = (row: ReleaseScheduleRow) => {
+  const scheduleLabel = (row: ReleaseScheduleRow, idx: number) => {
     const when = formatWeekdayDateTime(row.releaseMs);
-    return isScheduled(row)
+    return slots[idx].reminder
       ? `Scheduled withdrawal for the release on ${when}`
       : `Schedule a withdrawal for the release on ${when}`;
   };
-  const opensLine = (
+  const heldTitle = (heldUntilMs: number) => `Held until withdrawals open on ${formatWeekdayDateTime(heldUntilMs)}`;
+  const opensLine = ({ atMs, afterScheduled }: WithdrawalOpening) => (
     <Divider
       textAlign="left"
       sx={{
@@ -90,40 +104,58 @@ export function ReleaseScheduleTable() {
         '&::before': { width: LOCK_WIDTH },
       }}
     >
-      Withdrawals open {opening}
+      {afterScheduled ? 'Next withdrawal opens' : 'Withdrawals open'} {formatWeekdayDateTime(atMs)}
     </Divider>
+  );
+  /** The lines that go before row `idx` (schedule.length: after the last). */
+  const linesBefore = (idx: number, render: (line: WithdrawalOpening, key: string) => ReactNode) =>
+    lines.filter(line => line.before === idx).map(line => render(line, `opens-${line.atMs}`));
+  const listLine = (line: WithdrawalOpening, key: string) => (
+    <Box key={key} role="listitem" sx={{ py: 0.5 }}>
+      {opensLine(line)}
+    </Box>
+  );
+  const tableLine = (line: WithdrawalOpening, key: string) => (
+    <TableRow key={key}>
+      <TableCell colSpan={COLUMNS} sx={{ py: 0.5 }}>
+        {opensLine(line)}
+      </TableCell>
+    </TableRow>
   );
 
   return (
     <Paper sx={{ p: 3, mb: 3, [PHONE]: { p: 2 } }}>
       <Typography variant="h6">Upcoming releases</Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: heldCount > 0 ? 0.5 : 2 }}>
-        Choose a release to schedule your next withdrawal for it, and TaskMint reminds you when it's ready.
+      <Typography variant="body2" color="text.secondary" sx={{ mb: anyHeld ? 0.5 : 2 }}>
+        Choose a release to schedule a withdrawal for it, and TaskMint reminds you when it's ready. You can schedule
+        several, at least {every} apart.
       </Typography>
-      {heldCount > 0 && (
+      {anyHeld && (
         <Typography
           variant="body2"
           color="text.secondary"
           sx={{ mb: 2, display: 'flex', alignItems: 'center', gap: 0.75 }}
         >
           <LockClockIcon fontSize="small" />
-          Held until your next withdrawal opens on {opening}: the site allows one every {every}.
+          Releases with a lock wait for a withdrawal to open: the site allows one every {every}.
         </Typography>
       )}
       {compact ? (
         <StackedList label="Upcoming releases">
           {schedule.map((row, idx) => {
-            const scheduled = isScheduled(row);
+            const { heldUntilMs } = slots[idx];
+            const scheduled = slots[idx].reminder !== null;
             return (
               <Fragment key={rowKey(row, idx)}>
+                {linesBefore(idx, listLine)}
                 <StackedRow
                   onClick={() => setChoosing(row)}
-                  label={scheduleLabel(row)}
+                  label={scheduleLabel(row, idx)}
                   selected={scheduled}
                   leading={
-                    heldCount > 0 && (
+                    anyHeld && (
                       <Box sx={{ width: LOCK_WIDTH, flexShrink: 0, display: 'flex', color: 'text.secondary' }}>
-                        {isHeld(row) && <LockClockIcon fontSize="small" titleAccess="Held" />}
+                        {heldUntilMs !== null && <LockClockIcon fontSize="small" titleAccess="Held" />}
                       </Box>
                     )
                   }
@@ -138,14 +170,10 @@ export function ReleaseScheduleTable() {
                     )
                   }
                 />
-                {idx === heldCount - 1 && (
-                  <Box role="listitem" sx={{ py: 0.5 }}>
-                    {opensLine}
-                  </Box>
-                )}
               </Fragment>
             );
           })}
+          {linesBefore(schedule.length, listLine)}
         </StackedList>
       ) : (
         <TableContainer>
@@ -165,11 +193,12 @@ export function ReleaseScheduleTable() {
             </TableHead>
             <TableBody>
               {schedule.map((row, idx) => {
-                const held = isHeld(row);
-                const scheduled = isScheduled(row);
-                const label = scheduleLabel(row);
+                const { heldUntilMs } = slots[idx];
+                const scheduled = slots[idx].reminder !== null;
+                const label = scheduleLabel(row, idx);
                 return (
                   <Fragment key={rowKey(row, idx)}>
+                    {linesBefore(idx, tableLine)}
                     <TableRow
                       hover
                       selected={scheduled}
@@ -179,10 +208,10 @@ export function ReleaseScheduleTable() {
                     >
                       <TableCell sx={{ whiteSpace: 'nowrap' }}>
                         <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}>
-                          {heldCount > 0 && (
+                          {anyHeld && (
                             <Box sx={{ width: LOCK_WIDTH, flexShrink: 0, display: 'flex', color: 'text.secondary' }}>
-                              {held && (
-                                <Tooltip title={`Held until withdrawals open on ${opening}`}>
+                              {heldUntilMs !== null && (
+                                <Tooltip title={heldTitle(heldUntilMs)}>
                                   <LockClockIcon fontSize="small" titleAccess="Held" />
                                 </Tooltip>
                               )}
@@ -215,16 +244,10 @@ export function ReleaseScheduleTable() {
                         </Tooltip>
                       </TableCell>
                     </TableRow>
-                    {idx === heldCount - 1 && (
-                      <TableRow>
-                        <TableCell colSpan={COLUMNS} sx={{ py: 0.5 }}>
-                          {opensLine}
-                        </TableCell>
-                      </TableRow>
-                    )}
                   </Fragment>
                 );
               })}
+              {linesBefore(schedule.length, tableLine)}
             </TableBody>
           </Table>
         </TableContainer>

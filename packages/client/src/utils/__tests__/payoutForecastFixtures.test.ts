@@ -63,7 +63,7 @@ function inputs(overrides: Partial<PayoutInputs>): PayoutInputs {
     sessions: [],
     tasks: [createMockTask({ id: 'task-1', hourlyRate: 60 }), createMockTask({ id: 'task-2', hourlyRate: 30 })],
     withdrawals: [],
-    scheduled: null,
+    scheduled: [],
     fundsReleaseDays: 7,
     withdrawalIntervalDays: 3,
     ...overrides,

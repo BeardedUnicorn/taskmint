@@ -306,9 +306,19 @@ fn constants() -> Constants {
         json!(TASKS_RECORD_KEY),
     );
     out.value(
-        "The id of the phone's withdrawal-reminder alarm.",
+        "The id of the phone's first withdrawal-reminder alarm; each scheduled withdrawal has its own, up to WITHDRAWAL_REMINDER_SLOTS.",
         "WITHDRAWAL_REMINDER_ID",
         json!(WITHDRAWAL_REMINDER_ID),
+    );
+    out.value(
+        "How many withdrawals can be scheduled at once (one alarm id each, from WITHDRAWAL_REMINDER_ID).",
+        "WITHDRAWAL_REMINDER_SLOTS",
+        json!(WITHDRAWAL_REMINDER_SLOTS),
+    );
+    out.value(
+        "The id of the phone's persistent notification about the next scheduled withdrawal.",
+        "WITHDRAWAL_NOTICE_ID",
+        json!(WITHDRAWAL_NOTICE_ID),
     );
     out.value(
         "The id of the phone's long-run reminder alarm.",

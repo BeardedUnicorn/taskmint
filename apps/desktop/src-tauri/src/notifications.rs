@@ -19,13 +19,14 @@
 //! (`id_of`) that says which page it opens (`kind_of`).
 
 use crate::events::{emit_quiet, NOTIFICATION_OPENED, NOTIFICATION_POSTED};
-use crate::platform::{Channel, ScheduledNotification, ShownNotification};
+use crate::platform::{Channel, ScheduledNotification, ShownNotification, WithdrawalNotice};
 use crate::state::{AppState, Shell};
 use crate::timer_notice::{self, TIMER_NOTICE_ID};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use taskmint_core::contract::{
-    DAILY_SUMMARY_ID, GOAL_MILESTONE_ID, LONG_RUN_REMINDER_ID, WITHDRAWAL_REMINDER_ID,
+    DAILY_SUMMARY_ID, GOAL_MILESTONE_ID, LONG_RUN_REMINDER_ID, WITHDRAWAL_NOTICE_ID,
+    WITHDRAWAL_REMINDER_ID, WITHDRAWAL_REMINDER_SLOTS,
 };
 use taskmint_core::notifications::NotificationKind;
 use taskmint_core::shell::{MenuCommand, MenuView};
@@ -95,7 +96,13 @@ pub fn id_of(kind: NotificationKind) -> i32 {
 pub fn kind_of(id: i32) -> Option<NotificationKind> {
     use NotificationKind::*;
     match id {
-        WITHDRAWAL_REMINDER_ID => Some(WithdrawalReady),
+        // One alarm per scheduled withdrawal
+        _ if (WITHDRAWAL_REMINDER_ID..WITHDRAWAL_REMINDER_ID + WITHDRAWAL_REMINDER_SLOTS)
+            .contains(&id) =>
+        {
+            Some(WithdrawalReady)
+        }
+        WITHDRAWAL_NOTICE_ID => Some(WithdrawalReady),
         LONG_RUN_REMINDER_ID => Some(LongRun),
         DAILY_SUMMARY_ID => Some(DailySummary),
         _ if (GOAL_MILESTONE_ID..GOAL_MILESTONE_ID + 4).contains(&id) => Some(GoalMilestone),
@@ -196,6 +203,19 @@ pub fn schedule(
             false
         }
     }
+}
+
+/// Sets the phone's persistent notification about the next scheduled
+/// withdrawal, or takes it down (None, and while system notifications are
+/// off).
+pub fn set_withdrawal_notice(
+    shell: &Shell,
+    notice: Option<&WithdrawalNotice>,
+) -> Result<(), String> {
+    let enabled = shell.with_notification_prefs(|prefs| prefs.desktop_enabled);
+    shell
+        .platform
+        .set_withdrawal_notice(notice.filter(|_| enabled))
 }
 
 /// Takes back the notification set with `id`, if it's still to come.
@@ -453,8 +473,13 @@ mod tests {
         assert_eq!(id_of(NotificationKind::General), 5000);
         assert_eq!(id_of(NotificationKind::Test), 5010);
         // The alarms a phone sets, and ids that aren't a kind's
+        for withdrawal in WITHDRAWAL_REMINDER_ID..WITHDRAWAL_REMINDER_ID + WITHDRAWAL_REMINDER_SLOTS
+        {
+            assert_eq!(kind_of(withdrawal), Some(NotificationKind::WithdrawalReady));
+        }
+        assert_eq!(kind_of(WITHDRAWAL_REMINDER_ID - 1), None);
         assert_eq!(
-            kind_of(WITHDRAWAL_REMINDER_ID),
+            kind_of(WITHDRAWAL_NOTICE_ID),
             Some(NotificationKind::WithdrawalReady)
         );
         assert_eq!(

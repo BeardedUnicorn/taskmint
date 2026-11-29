@@ -82,8 +82,14 @@ export const COMMAND_NAMES = [
 /** The record holding the task list. */
 export const TASKS_RECORD_KEY = "predefinedTasks";
 
-/** The id of the phone's withdrawal-reminder alarm. */
+/** The id of the phone's first withdrawal-reminder alarm; each scheduled withdrawal has its own, up to WITHDRAWAL_REMINDER_SLOTS. */
 export const WITHDRAWAL_REMINDER_ID = 4100;
+
+/** How many withdrawals can be scheduled at once (one alarm id each, from WITHDRAWAL_REMINDER_ID). */
+export const WITHDRAWAL_REMINDER_SLOTS = 10;
+
+/** The id of the phone's persistent notification about the next scheduled withdrawal. */
+export const WITHDRAWAL_NOTICE_ID = 4140;
 
 /** The id of the phone's long-run reminder alarm. */
 export const LONG_RUN_REMINDER_ID = 4110;

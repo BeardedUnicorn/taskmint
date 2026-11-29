@@ -4,8 +4,9 @@
  * with nothing in it: commands resolve to undefined, dialogs are cancelled,
  * no OS notification shows (nor is any set for later), and every optional
  * platform feature is present (pass `without` to leave some out;
- * `laterNotifications` is a phone's notifications: schedule, cancel and
- * askPermission; `notificationTaps` is takeOpened, which a browser lacks).
+ * `laterNotifications` is a phone's notifications: schedule, cancel,
+ * setWithdrawalNotice and askPermission; `notificationTaps` is takeOpened,
+ * which a browser lacks).
  * `pressBack` is Android's back gesture, and `changeInsets`
  * its keyboard or navigation bar changing.
  */
@@ -125,6 +126,7 @@ export function createFakeBackend({ capabilities, without = [] }: FakeBackendOpt
       setPreferences: vi.fn(async () => undefined),
       schedule: vi.fn(async () => false),
       cancel: vi.fn(async () => undefined),
+      setWithdrawalNotice: vi.fn(async () => undefined),
       askPermission: vi.fn(),
       takeOpened: vi.fn(async () => null),
     },
@@ -209,6 +211,7 @@ export function createFakeBackend({ capabilities, without = [] }: FakeBackendOpt
     } else if (feature === 'laterNotifications') {
       delete (platform.notifications as Partial<FakePlatform['notifications']>).schedule;
       delete (platform.notifications as Partial<FakePlatform['notifications']>).cancel;
+      delete (platform.notifications as Partial<FakePlatform['notifications']>).setWithdrawalNotice;
       delete (platform.notifications as Partial<FakePlatform['notifications']>).askPermission;
     } else {
       delete platform[feature];

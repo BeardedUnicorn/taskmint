@@ -12,14 +12,16 @@
  * withdrawal wasn't released in time for it, so it's still to come.
  *
  * A release before the next withdrawal opens is held: it can't be taken out
- * until the opening. A withdrawal scheduled for a release is due at the
- * release, or at the opening when the release is held (planReminder).
+ * until the opening. Withdrawals can be scheduled for several releases, each
+ * at least `interval` after the one before it (planReminders): each is due at
+ * its release, or when the wait after the one before it ends.
  *
  * Payouts shows releases to the minute, one row for all in the same minute.
  * So a scheduled withdrawal, and each "If you wait" row, counts its whole
  * minute (endOfReleaseMinute), not only what's released by its first second.
  */
 
+import { WITHDRAWAL_REMINDER_SLOTS } from '@taskmint/contracts';
 import { ScheduledWithdrawal, Withdrawal } from '../types/withdrawal';
 import { ReleaseEvent, isPaid, isUntransferred } from './payoutCalculator';
 
@@ -29,11 +31,6 @@ const MINUTE_MS = 60_000;
 /** The last millisecond of the minute `ms` is in: by then, everything Payouts shows at that minute is released. */
 export function endOfReleaseMinute(ms: number): number {
   return Math.floor(ms / MINUTE_MS) * MINUTE_MS + MINUTE_MS - 1;
-}
-
-/** Whether two release times are in the same minute (the same Payouts row). */
-export function sameReleaseMinute(a: number, b: number): boolean {
-  return Math.floor(a / MINUTE_MS) === Math.floor(b / MINUTE_MS);
 }
 
 /** How far past the opening "If you wait" looks. */
@@ -263,49 +260,168 @@ export function planWithdrawals(
   };
 }
 
-/** Until when releases are held (they can't be taken out before it); null while withdrawals are open. */
-export function heldUntilMs(plan: WithdrawalPlan | null): number | null {
-  return plan && !plan.isOpen ? plan.allowedAtMs : null;
-}
+/** At most this many withdrawals are scheduled at once: a phone sets an alarm for each, and has this many ids. */
+export const MAX_SCHEDULED_WITHDRAWALS = WITHDRAWAL_REMINDER_SLOTS;
 
-/** A withdrawal scheduled for a release: when it's ready, and what it takes then. */
-export interface ScheduledFor {
-  /** The release it waits for. */
-  releaseMs: number;
-  /** When it's ready: the end of the release's minute, or the opening when the release is held. */
-  dueMs: number;
-  /** The release lands before withdrawals open, so it waits for the opening. */
-  isHeld: boolean;
-  /** What the withdrawal takes then; null with no withdrawal recorded (nothing to count from). */
-  amount: WithdrawableAmount | null;
-}
+const releaseAtMs = (scheduled: ScheduledWithdrawal) => Date.parse(scheduled.releaseAt);
+const byRelease = (a: ScheduledWithdrawal, b: ScheduledWithdrawal) => releaseAtMs(a) - releaseAtMs(b);
 
-/** A withdrawal scheduled for the release at `releaseMs`, against the plan. */
-export function scheduledFor(releaseMs: number, plan: WithdrawalPlan | null, events: ReleaseEvent[]): ScheduledFor {
-  if (plan === null) return { releaseMs, dueMs: releaseMs, isHeld: false, amount: null };
-  // The release's row in Payouts is its whole minute: ready once all of it is released
-  const releasedMs = endOfReleaseMinute(releaseMs);
-  const isHeld = releasedMs < plan.allowedAtMs;
-  const dueMs = isHeld ? plan.allowedAtMs : releasedMs;
-  return { releaseMs, dueMs, isHeld, amount: withdrawableAt(events, takenAtMs(plan.last), dueMs) };
-}
-
-export interface WithdrawalReminder extends ScheduledFor {
-  /** The schedule's id. */
-  id: string;
+/**
+ * The scheduled withdrawals no recorded one has made yet, soonest release
+ * first. Each recorded withdrawal, oldest first, makes the ones scheduled
+ * before it whose release was in by then; when none was, it was made early,
+ * for the soonest one scheduled before it. (So skipping one and withdrawing
+ * at the next makes both.) A withdrawal made before any was scheduled makes
+ * none.
+ */
+export function pendingScheduled(scheduled: ScheduledWithdrawal[], withdrawals: Withdrawal[]): ScheduledWithdrawal[] {
+  let pending = [...scheduled].sort(byRelease);
+  for (const atMs of withdrawals.map(takenAtMs).sort((a, b) => a - b)) {
+    const before = pending.filter(each => Date.parse(each.createdAt) <= atMs);
+    if (before.length === 0) continue;
+    const released = before.filter(each => releaseAtMs(each) <= atMs);
+    const made = new Set(released.length > 0 ? released : before.slice(0, 1));
+    pending = pending.filter(each => !made.has(each));
+  }
+  return pending;
 }
 
 /**
- * The scheduled withdrawal, worked out against the plan. Null when none is
- * scheduled, or when a withdrawal has been made since it was (that was the
- * one it was for).
+ * What a withdrawal at `atMs` takes, when the one before it is the scheduled
+ * one at `afterMs` (null: the last one recorded). Null with no withdrawal
+ * recorded: there's nothing to count from.
  */
-export function planReminder(
-  scheduled: ScheduledWithdrawal | null,
+export function withdrawalAmount(
+  events: ReleaseEvent[],
   plan: WithdrawalPlan | null,
-  events: ReleaseEvent[]
-): WithdrawalReminder | null {
-  if (scheduled === null) return null;
-  if (plan && takenAtMs(plan.last) >= Date.parse(scheduled.createdAt)) return null;
-  return { id: scheduled.id, ...scheduledFor(Date.parse(scheduled.releaseAt), plan, events) };
+  afterMs: number | null,
+  atMs: number
+): WithdrawableAmount | null {
+  if (plan === null) return null;
+  const curve = withdrawableCurve(events, takenAtMs(plan.last));
+  const upTo = curveAt(curve, atMs);
+  if (afterMs === null) return upTo;
+  // The one before took everything up to its time
+  const taken = curveAt(curve, afterMs);
+  return {
+    actualCents: upTo.actualCents - taken.actualCents,
+    estimatedCents: upTo.estimatedCents - taken.estimatedCents,
+    pastDueCents: upTo.pastDueCents - taken.pastDueCents,
+    totalCents: upTo.totalCents - taken.totalCents,
+  };
+}
+
+/** A scheduled withdrawal, worked out against the plan and the ones scheduled before it. */
+export interface WithdrawalReminder {
+  /** The schedule's id. */
+  id: string;
+  /** The release it waits for. */
+  releaseMs: number;
+  /**
+   * When it's ready: the end of the release's minute, or when the wait after
+   * the withdrawal before it ends (the release is held).
+   */
+  dueMs: number;
+  /** The release lands in the wait after the withdrawal before it, so it waits for the opening. */
+  isHeld: boolean;
+  /** When the scheduled withdrawal before it is due; null when the one before it is the last recorded. */
+  afterMs: number | null;
+  /** When the withdrawal after it is allowed: the wait after it ends. */
+  nextOpensMs: number;
+  /** What it takes: what's released since the withdrawal before it; null with none recorded. */
+  amount: WithdrawableAmount | null;
+}
+
+/**
+ * The scheduled withdrawals, soonest first, each `intervalMs` after the one
+ * before it: the first after the last recorded withdrawal (`plan`), each next
+ * after the one scheduled before it. Each is due at its release, or when the
+ * wait it lands in ends. Worked out from the records each time, so a change to
+ * them (a withdrawal recorded late, a longer wait) moves them, never closer.
+ */
+export function planReminders(
+  pending: ScheduledWithdrawal[],
+  plan: WithdrawalPlan | null,
+  events: ReleaseEvent[],
+  intervalMs: number
+): WithdrawalReminder[] {
+  let opensMs = plan?.allowedAtMs ?? Number.NEGATIVE_INFINITY;
+  let afterMs: number | null = null;
+  return [...pending].sort(byRelease).map(scheduled => {
+    const releaseMs = releaseAtMs(scheduled);
+    // The release's row in Payouts is its whole minute: ready once all of it is released
+    const releasedMs = endOfReleaseMinute(releaseMs);
+    const isHeld = releasedMs < opensMs;
+    const dueMs = isHeld ? opensMs : releasedMs;
+    const reminder: WithdrawalReminder = {
+      id: scheduled.id,
+      releaseMs,
+      dueMs,
+      isHeld,
+      afterMs,
+      nextOpensMs: dueMs + intervalMs,
+      amount: withdrawalAmount(events, plan, afterMs, dueMs),
+    };
+    afterMs = dueMs;
+    opensMs = reminder.nextOpensMs;
+    return reminder;
+  });
+}
+
+/** A release in Payouts' upcoming releases, against the withdrawals recorded and scheduled. */
+export interface ReleaseSlot {
+  /** When a withdrawal can take it: the end of its minute, or when the wait it lands in ends. */
+  readyMs: number;
+  /** When the wait it lands in ends; null when it isn't held. */
+  heldUntilMs: number | null;
+  /** The scheduled withdrawal before it; null when that's the last one recorded. */
+  after: WithdrawalReminder | null;
+  /** The scheduled withdrawal that takes it at readyMs (it's in that one), or null. */
+  reminder: WithdrawalReminder | null;
+  /**
+   * The scheduled withdrawal due less than the wait after readyMs: one for
+   * this release would be too close to it, so it can't be scheduled.
+   */
+  tooClose: WithdrawalReminder | null;
+  /** As many withdrawals as can be are scheduled already. */
+  isFull: boolean;
+}
+
+/** Where the release at `releaseMs` stands, against the plan and the scheduled withdrawals (soonest first). */
+export function releaseSlot(
+  releaseMs: number,
+  plan: WithdrawalPlan | null,
+  reminders: WithdrawalReminder[],
+  intervalMs: number
+): ReleaseSlot {
+  const releasedMs = endOfReleaseMinute(releaseMs);
+  const after = reminders.filter(reminder => reminder.dueMs < releasedMs).at(-1) ?? null;
+  const opensMs = after ? after.nextOpensMs : (plan?.allowedAtMs ?? Number.NEGATIVE_INFINITY);
+  const heldUntilMs = releasedMs < opensMs ? opensMs : null;
+  const readyMs = heldUntilMs ?? releasedMs;
+  const reminder = reminders.find(each => each.dueMs === readyMs) ?? null;
+  const next = reminders.find(each => each.dueMs > readyMs);
+  return {
+    readyMs,
+    heldUntilMs,
+    after,
+    reminder,
+    tooClose: reminder === null && next !== undefined && next.dueMs - readyMs < intervalMs ? next : null,
+    isFull: reminder === null && reminders.length >= MAX_SCHEDULED_WITHDRAWALS,
+  };
+}
+
+/** Where a wait between withdrawals ends. */
+export interface WithdrawalOpening {
+  atMs: number;
+  /** The wait after a scheduled withdrawal (else after the last one recorded). */
+  afterScheduled: boolean;
+}
+
+/** Where the waits end, soonest first: after the last recorded withdrawal (while it lasts), then after each scheduled one. */
+export function withdrawalOpenings(plan: WithdrawalPlan | null, reminders: WithdrawalReminder[]): WithdrawalOpening[] {
+  const openings: WithdrawalOpening[] = [];
+  if (plan && !plan.isOpen) openings.push({ atMs: plan.allowedAtMs, afterScheduled: false });
+  for (const reminder of reminders) openings.push({ atMs: reminder.nextOpensMs, afterScheduled: true });
+  return openings;
 }

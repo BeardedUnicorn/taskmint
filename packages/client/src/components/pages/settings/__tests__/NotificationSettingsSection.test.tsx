@@ -121,6 +121,44 @@ describe('NotificationSettingsSection', () => {
     ).toBeInTheDocument();
   });
 
+  it("keeps a phone's next withdrawal in its notifications, from the chosen time before", () => {
+    installFakeBackendForTest({
+      capabilities: { runtime: 'mobile' },
+      without: ['idle', 'folderBackups', 'tray', 'reveal', 'captureStatus', 'openFolder'],
+    });
+    render(<NotificationSettingsSection />);
+    const lead = () => screen.getByRole('combobox', { name: 'Show it' });
+    expect(toggle('Persistent withdrawal notification')).not.toBeChecked();
+    expect(lead()).toHaveTextContent('12 hours before');
+    expect(lead()).toHaveAttribute('aria-disabled', 'true');
+
+    fireEvent.click(toggle('Persistent withdrawal notification'));
+    fireEvent.mouseDown(lead());
+    expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual([
+      '1 hour before',
+      '3 hours before',
+      '6 hours before',
+      '12 hours before',
+      '1 day before',
+      '2 days before',
+      '3 days before',
+    ]);
+    fireEvent.click(screen.getByRole('option', { name: '1 day before' }));
+    expect(saved()).toMatchObject({ withdrawalNotice: true, withdrawalNoticeHours: 24 });
+
+    // With system notifications off, it's off too
+    fireEvent.click(toggle('System notifications'));
+    expect(toggle('Persistent withdrawal notification')).toBeDisabled();
+    expect(lead()).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it("offers no withdrawal notice where the system can't keep one up", () => {
+    installFakeBackendForTest({ without: ['laterNotifications'] });
+    render(<NotificationSettingsSection />);
+    expect(screen.queryByRole('switch', { name: 'Persistent withdrawal notification' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Show it' })).not.toBeInTheDocument();
+  });
+
   it('speaks of the page and the browser on the web', () => {
     installFakeBackendForTest({
       capabilities: { runtime: 'web', dataLocation: 'cloud' },

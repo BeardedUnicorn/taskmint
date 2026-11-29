@@ -153,6 +153,9 @@
              are kept in storage that opens at the unlock, and one that came
              due before then shows at the unlock. -->
         <receiver android:name=".ReminderAlarm" android:exported="false" />
+        <!-- The next withdrawal's notification: its alarms and its swipe
+             away (WithdrawalNotice.kt) -->
+        <receiver android:name=".WithdrawalNoticeAlarm" android:exported="false" />
         <receiver android:name=".RemindersRestore" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

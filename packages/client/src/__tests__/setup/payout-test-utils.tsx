@@ -10,7 +10,7 @@ import { PayoutData, PayoutDataContext } from '../../hooks/usePayoutData';
 import { WithdrawalsProvider } from '../../contexts/WithdrawalsContext';
 import { Withdrawal } from '../../types/withdrawal';
 import { ReleaseEvent } from '../../utils/payoutCalculator';
-import { WithdrawableAmount, WithdrawalPlan } from '../../utils/withdrawals';
+import { DAY_MS, WithdrawableAmount, WithdrawalPlan, WithdrawalReminder } from '../../utils/withdrawals';
 import { formatDateString } from '../../utils/dateHelpers';
 
 export const createMockWithdrawal = (overrides: Partial<Withdrawal> = {}): Withdrawal => ({
@@ -37,6 +37,21 @@ export const createMockPlan = (overrides: Partial<WithdrawalPlan> = {}): Withdra
   ifYouWait: [],
   ...overrides,
 });
+
+/** A scheduled withdrawal, due at the end of Wed, Nov 11, 9:00 AM's minute (its release's), 3 days apart from the next. */
+export const createMockReminder = (overrides: Partial<WithdrawalReminder> = {}): WithdrawalReminder => {
+  const dueMs = overrides.dueMs ?? new Date(2026, 10, 11, 9, 0, 59, 999).getTime();
+  return {
+    id: 's1',
+    releaseMs: dueMs - 59_999,
+    dueMs,
+    isHeld: false,
+    afterMs: null,
+    nextOpensMs: dueMs + 3 * DAY_MS,
+    amount: createMockAmount(),
+    ...overrides,
+  };
+};
 
 export const createMockReleaseEvent = (overrides: Partial<ReleaseEvent> = {}): ReleaseEvent => ({
   releaseDay: '2026-11-10',
@@ -72,7 +87,7 @@ export const createMockPayoutData = (overrides: Partial<PayoutData> = {}): Payou
     },
     monthGroups: [],
     plan: null,
-    reminder: null,
+    reminders: [],
     lastImport: null,
     importIsStale: false,
     isEmpty: false,
