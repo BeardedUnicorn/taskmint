@@ -8,6 +8,12 @@ patch fixes things.
 `pnpm release` writes each section from the change notes in `changes/`
 (see [changes/README.md](changes/README.md)). Settings → About shows this file.
 
+## 4.16.1 – 2026-11-28
+
+### Fixed
+
+- Time tracked after a day's work log was imported earns again. Home, the Calendar, Payouts, the Today widget and the timer notification add it to the imported amount as an estimate (~) until the next import replaces it. Before, a second session on an imported day showed its time but not its money.
+
 ## 4.16.0 – 2026-11-28
 
 ### Added
