@@ -2,7 +2,7 @@
  * Payout Calculator
  *
  * Merges the imported work-log ledger (authoritative cents) with tracked
- * sessions (rate-based estimates for days not yet imported) into per-day
+ * sessions (rate-based estimates for time not imported yet) into per-day
  * cells, and derives the Payouts page aggregates. Money earned on workDay D
  * becomes available on D + fundsReleaseDays; site statuses are informational
  * only.
@@ -11,7 +11,7 @@
 import dayjs from 'dayjs';
 import { Task } from '../types/task';
 import { TaskSession, TimerInstance, TimerState } from '../types/timer';
-import { WorkLogEntry } from '../types/workLog';
+import { WORKLOG_IMPORT_SOURCE, WorkLogEntry } from '../types/workLog';
 import { formatDateString, parseDateStringLocal } from './dateHelpers';
 import { effectiveMinutes } from './workLogImport';
 import { getInstanceDateString, getInstanceElapsedMs, getTimersOnDate, instanceTaskId } from './timerHelpers';
@@ -25,7 +25,10 @@ export interface PayoutDayCell {
   taskName: string;
   /** Imported cents: timed entries (when any exist) plus workLog entries. */
   actualCents: number;
-  /** Rate-based estimate; only when the (task, day) has no timed import. */
+  /**
+   * Rate-based estimate: the day's tracked time, or with a timed import the
+   * time tracked after it (estimatedTimers).
+   */
   estimatedCents: number;
   trackedMs: number;
   importedMinutes: number;
@@ -37,11 +40,31 @@ export interface PayoutDayCell {
   releaseTime?: string;
   /** ISO timestamp of release (for exact sorting). */
   releaseIso?: string;
+  /** Its money is an estimate: tracked time with no timed import. */
   isEstimate: boolean;
+  /**
+   * With a timed import: when the site's reported time ends (its latest
+   * report). Tracked time begun from then on is estimated on top of it
+   * (Infinity: a report time that can't be read covers all of it).
+   */
+  importedUntilMs?: number;
+  /**
+   * With a timed import and an estimate beside it: the estimate's release,
+   * the release days after its last timer. The cell's own release is the
+   * import's.
+   */
+  estimateRelease?: PayoutRelease;
   /** Imported cents with status 'Untransferred'. */
   untransferredCents: number;
   /** Imported cents with status 'Paid'. */
   paidCents: number;
+}
+
+/** When money is released: the day, its time ("2:30 PM") and the exact instant. */
+export interface PayoutRelease {
+  releaseDay: string;
+  releaseTime: string;
+  releaseIso: string;
 }
 
 export function isUntransferred(status?: string | null): boolean {
@@ -79,12 +102,72 @@ function cellKey(taskId: string, workDay: string): string {
   return `${taskId} ${workDay}`;
 }
 
+/** The release of money last worked for at `ms`: the release days later. */
+function releaseAfter(ms: number | string, fundsReleaseDays: number): PayoutRelease {
+  const release = dayjs(ms).add(fundsReleaseDays, 'day');
+  return {
+    releaseDay: formatDateString(release.toDate()),
+    releaseTime: release.local().format('h:mm A'),
+    releaseIso: release.toISOString(),
+  };
+}
+
+/** When a (task, day)'s imported time ends: its latest report, or Infinity when one can't be read. */
+function importedUntil(timed: WorkLogEntry[]): number {
+  const reported = timed.map(entry => Date.parse(entry.createdAt));
+  return reported.some(Number.isNaN) ? Number.POSITIVE_INFINITY : Math.max(...reported);
+}
+
+/**
+ * Whether a timer begun at `startMs` in `session` (null: one not begun yet)
+ * adds an estimate to its (task, day)'s money. Always, without a timed
+ * import (`importedUntilMs` undefined). With one, the site's amount stands
+ * for the time it reported, which ends at its latest report: only tracked
+ * time begun from then on adds to it. Never the import's own session, nor a
+ * timer it covers that stayed beside it (an import leaves a day alone while
+ * a timer runs on it).
+ */
+export function earnsEstimate(
+  startMs: number,
+  session: Pick<TaskSession, 'source'> | null,
+  importedUntilMs: number | undefined
+): boolean {
+  if (importedUntilMs === undefined) return true;
+  return session?.source !== WORKLOG_IMPORT_SOURCE && startMs >= importedUntilMs;
+}
+
+/** A timer, with the session it's in. */
+export interface SessionTimer {
+  session: TaskSession;
+  instance: TimerInstance;
+}
+
+/** A task's timers on a day whose time adds an estimate to the day's money (earnsEstimate). */
+export function estimatedTimers(
+  sessions: TaskSession[],
+  taskId: string,
+  workDay: string,
+  importedUntilMs: number | undefined
+): SessionTimer[] {
+  const timers: SessionTimer[] = [];
+  for (const session of sessions) {
+    for (const instance of getTimersOnDate(session, workDay)) {
+      if (instanceTaskId(instance, session) !== taskId) continue;
+      if (!earnsEstimate(new Date(instance.startTime).getTime(), session, importedUntilMs)) continue;
+      timers.push({ session, instance });
+    }
+  }
+  return timers;
+}
+
 /**
  * Build one cell per (task, local day) across the ledger and the tracked
- * sessions. Rule per cell: any timed import makes the day actual (its cents
- * replace the estimate); otherwise tracked time × each timer's rate (see
- * utils/earnings) is shown as an estimate. workLog (no-time) cents always count as actuals on
- * their day. Cells with no money and no tracked time are dropped.
+ * sessions. Rule per cell: a timed import's cents are the day's actual money
+ * for the time it reported; tracked time × each timer's rate (see
+ * utils/earnings) is shown as an estimate, for the whole day without a timed
+ * import and for the time tracked after it with one (earnsEstimate). workLog
+ * (no-time) cents always count as actuals on their day. Cells with no money
+ * and no tracked time are dropped.
  */
 export function buildPayoutCells(
   entries: WorkLogEntry[],
@@ -122,22 +205,28 @@ export function buildPayoutCells(
     const timedCents = timed.reduce((sum, e) => sum + e.amountCents, 0);
     const importedMinutes = timed.reduce((sum, e) => sum + effectiveMinutes(e), 0);
 
-    // Each timer earns at its own rate, so a task rate changed later doesn't
-    // move an earlier day's estimate.
+    const hasTimedImport = timed.length > 0;
+    const importedUntilMs = hasTimedImport ? importedUntil(timed) : undefined;
+
     let trackedMs = 0;
-    let estimatedDollars = 0;
     for (const session of sessions) {
       for (const instance of getTimersOnDate(session, workDay)) {
-        if (instanceTaskId(instance, session) !== taskId) continue;
-        const ms = getInstanceElapsedMs(instance, nowMs);
-        trackedMs += ms;
-        estimatedDollars += earningsForMs(ms, instanceRate(instance, session, tasks));
+        if (instanceTaskId(instance, session) === taskId) trackedMs += getInstanceElapsedMs(instance, nowMs);
       }
+    }
+    // Each timer earns at its own rate, so a task rate changed later doesn't
+    // move an earlier day's estimate.
+    const estimated = estimatedTimers(sessions, taskId, workDay, importedUntilMs);
+    let estimatedDollars = 0;
+    let lastWorkedMs: number | null = null;
+    for (const { session, instance } of estimated) {
+      estimatedDollars += earningsForMs(getInstanceElapsedMs(instance, nowMs), instanceRate(instance, session, tasks));
+      const workedMs = instanceLastWorkedMs(instance, nowMs);
+      if (lastWorkedMs === null || workedMs > lastWorkedMs) lastWorkedMs = workedMs;
     }
 
     const task = taskById.get(taskId);
-    const hasTimedImport = timed.length > 0;
-    const estimatedCents = hasTimedImport ? 0 : Math.round(estimatedDollars * 100);
+    const estimatedCents = Math.round(estimatedDollars * 100);
     const actualCents = (hasTimedImport ? timedCents : 0) + workLogCents;
 
     if (actualCents === 0 && estimatedCents === 0 && trackedMs === 0 && forKey.length === 0) {
@@ -158,34 +247,14 @@ export function buildPayoutCells(
       .reduce((sum, e) => sum + e.amountCents, 0);
     const paidCents = (hasTimedImport ? paidTimedCents : 0) + paidWorkLogCents;
 
-    let releaseDay = addDays(workDay, fundsReleaseDays);
-    let releaseTime: string | undefined;
-    let releaseIso: string | undefined;
+    // The estimate's money is released after its last timer, an import's after its latest report
+    const estimateRelease = lastWorkedMs === null ? undefined : releaseAfter(lastWorkedMs, fundsReleaseDays);
+    let release: Partial<PayoutRelease> = estimateRelease ?? {};
     if (hasTimedImport) {
       const latestTimed = timed.reduce((latest, e) => (e.createdAt > latest.createdAt ? e : latest));
-      if (isValidCreatedAtForWorkDay(latestTimed.createdAt, workDay)) {
-        const d = dayjs(latestTimed.createdAt).add(fundsReleaseDays, 'day');
-        releaseDay = formatDateString(d.toDate());
-        releaseTime = d.local().format('h:mm A');
-        releaseIso = d.toISOString();
-      }
-    } else {
-      let latestInstanceTimeMs: number | null = null;
-      for (const session of sessions) {
-        for (const instance of getTimersOnDate(session, workDay)) {
-          if (instanceTaskId(instance, session) !== taskId) continue;
-          const endMs = instanceLastWorkedMs(instance, nowMs);
-          if (latestInstanceTimeMs === null || endMs > latestInstanceTimeMs) {
-            latestInstanceTimeMs = endMs;
-          }
-        }
-      }
-      if (latestInstanceTimeMs !== null) {
-        const d = dayjs(latestInstanceTimeMs).add(fundsReleaseDays, 'day');
-        releaseDay = formatDateString(d.toDate());
-        releaseTime = d.local().format('h:mm A');
-        releaseIso = d.toISOString();
-      }
+      release = isValidCreatedAtForWorkDay(latestTimed.createdAt, workDay)
+        ? releaseAfter(latestTimed.createdAt, fundsReleaseDays)
+        : {};
     }
 
     cells.push({
@@ -197,10 +266,12 @@ export function buildPayoutCells(
       trackedMs,
       importedMinutes,
       statuses: [...new Set(forKey.map(e => e.status).filter(Boolean))],
-      releaseDay,
-      releaseTime,
-      releaseIso,
+      releaseDay: release.releaseDay ?? addDays(workDay, fundsReleaseDays),
+      releaseTime: release.releaseTime,
+      releaseIso: release.releaseIso,
       isEstimate: !hasTimedImport && estimatedCents > 0,
+      importedUntilMs,
+      estimateRelease: hasTimedImport && estimatedCents > 0 ? estimateRelease : undefined,
       untransferredCents,
       paidCents,
     });
@@ -253,7 +324,7 @@ export interface PayoutSummary {
   availableCents: number;
   /** Imported cents still inside the release window (not Paid, not Untransferred). */
   pendingCents: number;
-  /** All estimate cents (days not yet imported), regardless of release day. */
+  /** All estimate cents (tracked time not imported yet), regardless of release day. */
   estimatedCents: number;
   /** Next future day money is released, actuals or estimates. */
   nextReleaseDay: string | null;
@@ -377,14 +448,16 @@ export function buildReleaseEvents(
       reportedMs: Number.isNaN(reportedMs) ? undefined : reportedMs,
     });
   }
-  // An estimate cell has tracked time on its day, so its release has an exact time
+  // An estimate has tracked time on its day, so its release has an exact
+  // time: the cell's, or beside a timed import (whose release the cell's is) its own
   for (const cell of cells) {
-    if (!cell.isEstimate) continue;
+    const release = cell.isEstimate ? cell : cell.estimateRelease;
+    if (!release) continue;
     events.push({
-      releaseDay: cell.releaseDay,
-      releaseTime: cell.releaseTime,
-      releaseIso: cell.releaseIso,
-      releaseMs: Date.parse(String(cell.releaseIso)),
+      releaseDay: release.releaseDay,
+      releaseTime: release.releaseTime,
+      releaseIso: release.releaseIso,
+      releaseMs: Date.parse(String(release.releaseIso)),
       actualCents: 0,
       estimatedCents: cell.estimatedCents,
       taskId: cell.taskId,
@@ -413,7 +486,7 @@ export function isSettledStatus(status?: string): boolean {
 /**
  * Upcoming releases (strictly after now), soonest first, one row per release
  * minute (at its first release's time): imported money still pending (not Paid, not Untransferred), and the
- * estimates of days not imported yet.
+ * estimates of tracked time not imported yet.
  */
 export function buildReleaseSchedule(events: ReleaseEvent[], nowMs: number = Date.now()): ReleaseScheduleRow[] {
   const byKey = new Map<string, ReleaseScheduleRow>();

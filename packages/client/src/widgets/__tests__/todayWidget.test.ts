@@ -7,6 +7,7 @@ import {
   createMockTaskSession,
   createMockTimerInstance,
 } from '../../__tests__/setup/session-test-utils';
+import { WORKLOG_IMPORT_SOURCE } from '../../types/workLog';
 import { todayWidget } from '../todayWidget';
 import { MINUTE, NOW, TASKS, TODAY, cell, working } from './widgetFixtures';
 
@@ -76,10 +77,49 @@ describe('todayWidget', () => {
       todayWidget(payout(cells), goal, [working(false)], week, tasks).today.earning;
     // No rate
     expect(earning(undefined, [])).toBeNull();
-    // The day's money is the site's
-    expect(earning([cell({ actualCents: 12_000, importedMinutes: 90, trackedMs: 50 * MINUTE })])).toBeNull();
+    // The day's import covers the timer: the site reported its time after it began
+    expect(
+      earning([cell({ actualCents: 12_000, importedMinutes: 90, trackedMs: 50 * MINUTE, importedUntilMs: NOW })])
+    ).toBeNull();
     // (No cell for the timer yet)
     expect(earning([])).toBeNull();
+  });
+
+  it("grows the money from a day's import with a timer begun after it, as the day's estimate adds them up", () => {
+    // The site paid $120 for the morning, reported 90 minutes ago; the timer began 60 minutes ago
+    const imported = { actualCents: 12_000, importedMinutes: 90, importedUntilMs: NOW - 90 * MINUTE };
+    // And a finished 20 minutes after the import, on another session, at the session's own $30
+    const afterImport = createMockTaskSession({
+      id: 'after',
+      taskId: 't',
+      taskName: 'Writing',
+      date: TODAY,
+      timerInstances: [
+        createMockTimerInstance({ startTime: new Date(NOW - 80 * MINUTE).toISOString(), duration: 20 * MINUTE }),
+      ],
+    });
+    // The import's own session never adds to it
+    const importSession = createMockTaskSession({
+      id: 'import',
+      taskId: 't',
+      taskName: 'Writing',
+      date: TODAY,
+      source: WORKLOG_IMPORT_SOURCE,
+      timerInstances: [
+        createMockTimerInstance({ startTime: new Date(NOW - 180 * MINUTE).toISOString(), duration: 90 * MINUTE }),
+      ],
+    });
+    // $10 for the 20 minutes and $25 so far for the running timer's 50
+    const cells = [cell({ ...imported, estimatedCents: 3_500, trackedMs: 160 * MINUTE })];
+    const widget = todayWidget(payout(cells), goal, [importSession, afterImport, working(false)], week, TASKS);
+    expect(widget.today).toMatchObject({
+      money: '~$155',
+      earning: { baseCents: 13_000, perHourCents: 3_000, fromMs: NOW - 50 * MINUTE },
+      moneyCents: null,
+    });
+    // Resume and Start grow it too
+    expect(widget.timer?.perHourCents).toBe(3_000);
+    expect(widget.start?.perHourCents).toBe(3_000);
   });
 
   it("holds today's figures still while the timer is paused, or one begun yesterday still runs", () => {
@@ -157,16 +197,17 @@ describe('todayWidget', () => {
       task: 'Chores',
       perHourCents: null,
     });
-    // Nor does one whose money today is the site's
-    expect(start(sessions, [cell({ taskId: 'recent', actualCents: 9_000, importedMinutes: 60 })])).toMatchObject({
-      taskId: 'recent',
-      perHourCents: null,
-    });
+    // A day the site has paid for grows with a timer begun now, after its import
+    const reported = (importedUntilMs: number) =>
+      start(sessions, [cell({ taskId: 'recent', actualCents: 9_000, importedMinutes: 60, importedUntilMs })]);
+    expect(reported(NOW - 30 * MINUTE)).toMatchObject({ taskId: 'recent', perHourCents: 4_500 });
+    // Not when the import's report time couldn't be read (it covers the whole day)
+    expect(reported(Number.POSITIVE_INFINITY)).toMatchObject({ taskId: 'recent', perHourCents: null });
     // Nothing used yet: Start opens the app to choose
     expect(start([])).toBeNull();
 
-    // A paused timer on a day the site has paid for doesn't grow the money either
-    const imported = [cell({ actualCents: 12_000, importedMinutes: 90, trackedMs: 50 * MINUTE })];
+    // Resuming a paused timer the day's import covers doesn't grow the money
+    const imported = [cell({ actualCents: 12_000, importedMinutes: 90, trackedMs: 50 * MINUTE, importedUntilMs: NOW })];
     expect(todayWidget(payout(imported), goal, [working(true)], week, TASKS).timer).toMatchObject({
       perHourCents: null,
     });
