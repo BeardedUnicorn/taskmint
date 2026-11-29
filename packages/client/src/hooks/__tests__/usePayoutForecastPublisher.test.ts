@@ -10,7 +10,7 @@ const loaded: PayoutInputs & { isLoading: boolean } = {
   sessions: [],
   tasks: [],
   withdrawals: [],
-  scheduled: null,
+  scheduled: [],
   fundsReleaseDays: 7,
   withdrawalIntervalDays: 3,
   isLoading: false,

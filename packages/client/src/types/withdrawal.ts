@@ -1,8 +1,8 @@
 /**
  * Withdrawals: money the user took out of the payment site. Each one takes
  * the whole balance available at that moment, so the next withdrawal counts
- * only what is released after it (see utils/withdrawals). Also the next
- * withdrawal the user scheduled, to be reminded when it's ready.
+ * only what is released after it (see utils/withdrawals). Also the
+ * withdrawals the user scheduled, to be reminded when each is ready.
  */
 
 import { z } from 'zod';
@@ -37,10 +37,10 @@ export interface WithdrawalInput {
 }
 
 /**
- * The next withdrawal, scheduled from Payouts' upcoming releases: "remind me
- * once this release is in" (the `scheduledWithdrawal` record, so every
- * device reminds you). A withdrawal recorded since it was scheduled is the
- * one it was for, so it's then done (utils/withdrawals planReminder).
+ * A withdrawal scheduled from Payouts' upcoming releases: "remind me once
+ * this release is in". The `scheduledWithdrawal` record holds a list of them,
+ * so every device reminds you. A withdrawal recorded since it was scheduled
+ * makes it (utils/withdrawals pendingScheduled).
  */
 export interface ScheduledWithdrawal {
   id: string;
@@ -55,3 +55,17 @@ export const ScheduledWithdrawalSchema = z.object({
   releaseAt: z.iso.datetime(),
   createdAt: z.iso.datetime(),
 });
+
+/**
+ * The scheduled withdrawals in the `scheduledWithdrawal` record. It's only
+ * reminders, so what doesn't read is left out: a record from before several
+ * could be scheduled holds one withdrawal, not a list, and a removed one
+ * (null) holds none.
+ */
+export function readScheduledWithdrawals(stored: unknown): ScheduledWithdrawal[] {
+  const items = Array.isArray(stored) ? stored : [stored];
+  return items.flatMap(item => {
+    const parsed = ScheduledWithdrawalSchema.safeParse(item);
+    return parsed.success ? [parsed.data] : [];
+  });
+}

@@ -3,17 +3,19 @@ import { ScheduledWithdrawal, Withdrawal } from '../../types/withdrawal';
 import { ReleaseEvent } from '../payoutCalculator';
 import {
   DAY_MS,
+  MAX_SCHEDULED_WITHDRAWALS,
   classifyRelease,
   curveAt,
   endOfReleaseMinute,
-  heldUntilMs,
-  planReminder,
+  pendingScheduled,
+  planReminders,
   planWithdrawals,
-  sameReleaseMinute,
-  scheduledFor,
+  releaseSlot,
   withdrawableAt,
   withdrawableCurve,
+  withdrawalAmount,
   withdrawalBefore,
+  withdrawalOpenings,
   withdrawalTooClose,
 } from '../withdrawals';
 
@@ -192,41 +194,105 @@ describe('planWithdrawals', () => {
   });
 });
 
-describe('scheduling the next withdrawal', () => {
+describe('scheduling withdrawals', () => {
   const INTERVAL = 3 * DAY_MS;
   const OPENS = W + INTERVAL;
   const events = [
     imported(W + HOUR, 1000, 'Pending Approval', W - DAY_MS),
     imported(OPENS + DAY_MS, 2000, 'Pending Approval', W - DAY_MS),
     estimate(OPENS + 2 * DAY_MS, 500),
+    imported(OPENS + 4 * DAY_MS, 4000, 'Pending Approval', W - DAY_MS),
+    imported(OPENS + 5 * DAY_MS, 8000, 'Pending Approval', W - DAY_MS),
   ];
   const plan = planWithdrawals(events, [withdrawal('w', W)], INTERVAL, NOW);
 
-  function scheduled(releaseMs: number, createdAtMs = NOW): ScheduledWithdrawal {
-    return { id: 's1', releaseAt: new Date(releaseMs).toISOString(), createdAt: new Date(createdAtMs).toISOString() };
+  function scheduled(id: string, releaseMs: number, createdAtMs = NOW): ScheduledWithdrawal {
+    return { id, releaseAt: new Date(releaseMs).toISOString(), createdAt: new Date(createdAtMs).toISOString() };
   }
-
-  it('holds releases until withdrawals open, and none once they are', () => {
-    expect(heldUntilMs(plan)).toBe(OPENS);
-    expect(heldUntilMs(planWithdrawals(events, [withdrawal('w', W)], INTERVAL, OPENS))).toBeNull();
-    expect(heldUntilMs(null)).toBeNull();
+  const amount = (actualCents: number, estimatedCents = 0) => ({
+    actualCents,
+    estimatedCents,
+    pastDueCents: 0,
+    totalCents: actualCents + estimatedCents,
   });
+  const reminders = (list: ScheduledWithdrawal[], against = plan, interval = INTERVAL) =>
+    planReminders(list, against, events, interval);
 
   it('is ready when withdrawals open for a held release, with what the opening takes', () => {
-    expect(scheduledFor(W + HOUR, plan, events)).toEqual({
-      releaseMs: W + HOUR,
-      dueMs: OPENS,
-      isHeld: true,
-      amount: { actualCents: 1000, estimatedCents: 0, pastDueCents: 0, totalCents: 1000 },
-    });
+    expect(reminders([scheduled('s1', W + HOUR)])).toEqual([
+      {
+        id: 's1',
+        releaseMs: W + HOUR,
+        dueMs: OPENS,
+        isHeld: true,
+        afterMs: null,
+        nextOpensMs: OPENS + INTERVAL,
+        amount: amount(1000),
+      },
+    ]);
   });
 
   it('is ready at a later release, with everything released since the last withdrawal', () => {
-    expect(scheduledFor(OPENS + 2 * DAY_MS, plan, events)).toEqual({
-      releaseMs: OPENS + 2 * DAY_MS,
+    expect(reminders([scheduled('s1', OPENS + 2 * DAY_MS)])[0]).toMatchObject({
       dueMs: OPENS + 2 * DAY_MS + END_OF_MINUTE,
       isHeld: false,
-      amount: { actualCents: 3000, estimatedCents: 500, pastDueCents: 0, totalCents: 3500 },
+      amount: amount(3000, 500),
+    });
+  });
+
+  it('spaces several by the wait, each taking what was released since the one before', () => {
+    const chain = reminders([
+      // Out of order: they're worked out soonest first
+      scheduled('s3', OPENS + 5 * DAY_MS),
+      scheduled('s1', OPENS + DAY_MS),
+      scheduled('s2', OPENS + 2 * DAY_MS),
+    ]);
+    const first = OPENS + DAY_MS + END_OF_MINUTE;
+    expect(chain).toEqual([
+      {
+        id: 's1',
+        releaseMs: OPENS + DAY_MS,
+        dueMs: first,
+        isHeld: false,
+        afterMs: null,
+        nextOpensMs: first + INTERVAL,
+        amount: amount(3000),
+      },
+      {
+        // Released in the wait after the first: ready when it ends
+        id: 's2',
+        releaseMs: OPENS + 2 * DAY_MS,
+        dueMs: first + INTERVAL,
+        isHeld: true,
+        afterMs: first,
+        nextOpensMs: first + 2 * INTERVAL,
+        amount: amount(4000, 500),
+      },
+      {
+        id: 's3',
+        releaseMs: OPENS + 5 * DAY_MS,
+        dueMs: first + 2 * INTERVAL,
+        isHeld: true,
+        afterMs: first + INTERVAL,
+        nextOpensMs: first + 3 * INTERVAL,
+        amount: amount(8000),
+      },
+    ]);
+  });
+
+  it('spaces them by the wait, with no amount, until a withdrawal is recorded', () => {
+    expect(reminders([scheduled('s1', W + HOUR), scheduled('s2', W + HOUR + DAY_MS)], null)).toEqual([
+      expect.objectContaining({ dueMs: W + HOUR + END_OF_MINUTE, isHeld: false, amount: null }),
+      expect.objectContaining({ dueMs: W + HOUR + END_OF_MINUTE + INTERVAL, isHeld: true, amount: null }),
+    ]);
+    expect(reminders([], null)).toEqual([]);
+  });
+
+  it('follows a change to the wait between withdrawals', () => {
+    const longer = planWithdrawals(events, [withdrawal('w', W)], 5 * DAY_MS, NOW);
+    expect(reminders([scheduled('s1', OPENS + DAY_MS)], longer, 5 * DAY_MS)[0]).toMatchObject({
+      dueMs: W + 5 * DAY_MS,
+      isHeld: true,
     });
   });
 
@@ -244,20 +310,19 @@ describe('scheduling the next withdrawal', () => {
 
     it('counts every release in the minute, whichever of them it was scheduled for', () => {
       for (const releaseMs of [FIRST, SECOND_ONE]) {
-        expect(scheduledFor(releaseMs, minutePlan, sameMinute)).toEqual({
+        expect(planReminders([scheduled('s', releaseMs)], minutePlan, sameMinute, INTERVAL)[0]).toMatchObject({
           releaseMs,
           // Ready once the whole minute is released, and not the next minute's
           dueMs: OPENS + DAY_MS + END_OF_MINUTE,
           isHeld: false,
-          amount: { actualCents: 72_875, estimatedCents: 0, pastDueCents: 0, totalCents: 72_875 },
+          amount: amount(72_875),
         });
       }
-      expect(planReminder(scheduled(FIRST), minutePlan, sameMinute)?.amount?.totalCents).toBe(72_875);
     });
 
     it("isn't held when withdrawals open within the release's minute", () => {
       const opensWithin = planWithdrawals(sameMinute, [withdrawal('w', FIRST + 10 * SECOND - INTERVAL)], INTERVAL, NOW);
-      expect(scheduledFor(FIRST, opensWithin, sameMinute)).toMatchObject({
+      expect(planReminders([scheduled('s', FIRST)], opensWithin, sameMinute, INTERVAL)[0]).toMatchObject({
         dueMs: OPENS + DAY_MS + END_OF_MINUTE,
         isHeld: false,
       });
@@ -266,41 +331,116 @@ describe('scheduling the next withdrawal', () => {
     it('tells the minutes apart', () => {
       expect(endOfReleaseMinute(FIRST)).toBe(OPENS + DAY_MS + END_OF_MINUTE);
       expect(endOfReleaseMinute(OPENS + DAY_MS + END_OF_MINUTE)).toBe(OPENS + DAY_MS + END_OF_MINUTE);
-      expect(sameReleaseMinute(FIRST, SECOND_ONE)).toBe(true);
-      expect(sameReleaseMinute(FIRST, OPENS + DAY_MS + 60 * SECOND)).toBe(false);
-      expect(sameReleaseMinute(FIRST, OPENS + DAY_MS - 1)).toBe(false);
+      expect(endOfReleaseMinute(SECOND_ONE)).toBe(endOfReleaseMinute(FIRST));
+      expect(endOfReleaseMinute(OPENS + DAY_MS + 60 * SECOND)).not.toBe(endOfReleaseMinute(FIRST));
+      expect(endOfReleaseMinute(OPENS + DAY_MS - 1)).not.toBe(endOfReleaseMinute(FIRST));
     });
   });
 
-  it('is ready at the release, with no amount, until a withdrawal is recorded', () => {
-    expect(scheduledFor(W + HOUR, null, events)).toEqual({
-      releaseMs: W + HOUR,
-      dueMs: W + HOUR,
-      isHeld: false,
-      amount: null,
+  describe('what the recorded withdrawals have made', () => {
+    const MON = OPENS + DAY_MS;
+    const THU = MON + INTERVAL;
+    const list = [scheduled('thu', THU), scheduled('mon', MON)];
+    const ids = (withdrawals: Withdrawal[]) => pendingScheduled(list, withdrawals).map(each => each.id);
+
+    it('leaves them all, soonest first, until one is made', () => {
+      expect(ids([])).toEqual(['mon', 'thu']);
+      // Made before they were scheduled (recorded late)
+      expect(ids([withdrawal('w', W)])).toEqual(['mon', 'thu']);
+    });
+
+    it('makes the one whose release was in by then', () => {
+      expect(ids([withdrawal('w', MON + HOUR)])).toEqual(['thu']);
+      expect(ids([withdrawal('w', MON + HOUR), withdrawal('w2', THU + HOUR)])).toEqual([]);
+    });
+
+    it('makes the soonest one when it was made early', () => {
+      expect(ids([withdrawal('w', MON - HOUR)])).toEqual(['thu']);
+    });
+
+    it('makes every one it was late for', () => {
+      expect(ids([withdrawal('w', THU + HOUR)])).toEqual([]);
     });
   });
 
-  it('works the schedule out against the plan', () => {
-    expect(planReminder(null, plan, events)).toBeNull();
-    expect(planReminder(scheduled(W + HOUR), plan, events)).toMatchObject({ id: 's1', dueMs: OPENS, isHeld: true });
-    expect(planReminder(scheduled(W + HOUR), null, events)).toMatchObject({ id: 's1', dueMs: W + HOUR });
-  });
+  describe('where a release stands', () => {
+    const chain = reminders([scheduled('s1', OPENS + DAY_MS), scheduled('s2', OPENS + 2 * DAY_MS)]);
+    const [s1, s2] = chain;
+    const slot = (releaseMs: number, list = chain, against = plan) => releaseSlot(releaseMs, against, list, INTERVAL);
 
-  it('follows a change to the wait between withdrawals', () => {
-    const longer = planWithdrawals(events, [withdrawal('w', W)], 5 * DAY_MS, NOW);
-    expect(planReminder(scheduled(OPENS + DAY_MS), longer, events)).toMatchObject({
-      dueMs: W + 5 * DAY_MS,
-      isHeld: true,
+    it('is in the scheduled withdrawal it was scheduled for', () => {
+      expect(slot(OPENS + DAY_MS)).toEqual({
+        readyMs: s1.dueMs,
+        heldUntilMs: null,
+        after: null,
+        reminder: s1,
+        tooClose: null,
+        isFull: false,
+      });
+    });
+
+    it('is in the one due when the wait it lands in ends', () => {
+      // Released after the first, before its wait ends: the second takes it then
+      expect(slot(OPENS + 3 * DAY_MS)).toEqual({
+        readyMs: s2.dueMs,
+        heldUntilMs: s2.dueMs,
+        after: s1,
+        reminder: s2,
+        tooClose: null,
+        isFull: false,
+      });
+    });
+
+    it("can't be scheduled less than the wait before a scheduled one", () => {
+      // Held until withdrawals open, a day before the first
+      expect(slot(W + HOUR)).toMatchObject({ readyMs: OPENS, heldUntilMs: OPENS, reminder: null, tooClose: s1 });
+    });
+
+    it('can be after the last one, once its wait ends', () => {
+      expect(slot(OPENS + 5 * DAY_MS)).toMatchObject({
+        heldUntilMs: s2.nextOpensMs,
+        after: s2,
+        reminder: null,
+        tooClose: null,
+      });
+      expect(slot(s2.nextOpensMs + DAY_MS)).toMatchObject({ heldUntilMs: null, after: s2, tooClose: null });
+    });
+
+    it('is free with nothing recorded or scheduled', () => {
+      expect(slot(W + HOUR, [], null)).toEqual({
+        readyMs: W + HOUR + END_OF_MINUTE,
+        heldUntilMs: null,
+        after: null,
+        reminder: null,
+        tooClose: null,
+        isFull: false,
+      });
+    });
+
+    it('is full with as many scheduled as there are alarms', () => {
+      expect(MAX_SCHEDULED_WITHDRAWALS).toBe(10);
+      const full = reminders(
+        Array.from({ length: MAX_SCHEDULED_WITHDRAWALS }, (_, i) => scheduled(`s${i}`, OPENS + i * INTERVAL))
+      );
+      expect(slot(full[9].nextOpensMs + DAY_MS, full).isFull).toBe(true);
+      expect(slot(OPENS, full).isFull).toBe(false);
     });
   });
 
-  it('is done once a withdrawal is made after it was scheduled', () => {
-    const since = planWithdrawals(events, [withdrawal('w', W), withdrawal('next', NOW + HOUR)], INTERVAL, NOW + HOUR);
-    expect(planReminder(scheduled(OPENS + DAY_MS), since, events)).toBeNull();
-    // One made before it was scheduled (recorded late) leaves it
-    const recordedLate = planWithdrawals(events, [withdrawal('w', W)], INTERVAL, NOW);
-    expect(planReminder(scheduled(OPENS + DAY_MS, NOW), recordedLate, events)).not.toBeNull();
+  it('opens after the last recorded withdrawal while its wait lasts, and after each scheduled one', () => {
+    const chain = reminders([scheduled('s1', OPENS + DAY_MS)]);
+    expect(withdrawalOpenings(plan, chain)).toEqual([
+      { atMs: OPENS, afterScheduled: false },
+      { atMs: chain[0].nextOpensMs, afterScheduled: true },
+    ]);
+    const open = planWithdrawals(events, [withdrawal('w', W)], INTERVAL, OPENS);
+    expect(withdrawalOpenings(open, [])).toEqual([]);
+    expect(withdrawalOpenings(null, chain)).toEqual([{ atMs: chain[0].nextOpensMs, afterScheduled: true }]);
+  });
+
+  it('takes nothing with no withdrawal recorded', () => {
+    expect(withdrawalAmount(events, null, null, OPENS)).toBeNull();
+    expect(withdrawalAmount(events, plan, OPENS, OPENS + 2 * DAY_MS)).toEqual(amount(2000, 500));
   });
 });
 

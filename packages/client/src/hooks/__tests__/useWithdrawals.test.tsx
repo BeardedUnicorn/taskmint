@@ -121,47 +121,73 @@ describe('useWithdrawals', () => {
     expect(describeWithdrawal({ amountCents: 71250, takenAt: at(7, 18) })).toBe('$712.50 on Nov 7, 6:00 PM');
   });
 
-  describe('the scheduled withdrawal', () => {
-    it('is none until one is scheduled, and one at a time', () => {
+  describe('the scheduled withdrawals', () => {
+    it('is none until one is scheduled, then lists each, soonest release first', () => {
       const { result } = renderHook(() => useWithdrawalsState());
-      expect(result.current.scheduled).toBeNull();
+      expect(result.current.scheduled).toEqual([]);
 
       const releaseMs = new Date(2026, 10, 12, 18, 25).getTime();
+      act(() => result.current.scheduleWithdrawal(releaseMs + 3 * 86_400_000));
       act(() => result.current.scheduleWithdrawal(releaseMs));
-      const first = result.current.scheduled;
+      const [first, second] = result.current.scheduled;
       expect(first).toEqual({
         id: expect.any(String),
         releaseAt: new Date(releaseMs).toISOString(),
         createdAt: expect.any(String),
       });
-      expect(readAppRecord('scheduledWithdrawal')).toEqual(first);
+      expect(second.releaseAt).toBe(new Date(releaseMs + 3 * 86_400_000).toISOString());
+      expect(second.id).not.toBe(first.id);
+      expect(readAppRecord('scheduledWithdrawal')).toEqual([second, first]);
 
-      act(() => result.current.scheduleWithdrawal(releaseMs + 3_600_000));
-      expect(result.current.scheduled?.id).not.toBe(first?.id);
-      expect(result.current.scheduled?.releaseAt).toBe(new Date(releaseMs + 3_600_000).toISOString());
-
-      act(() => result.current.cancelScheduledWithdrawal());
-      expect(result.current.scheduled).toBeNull();
-      expect(readAppRecord('scheduledWithdrawal')).toBeUndefined();
+      act(() => result.current.cancelScheduledWithdrawal(second.id));
+      expect(result.current.scheduled).toEqual([first]);
+      act(() => result.current.cancelScheduledWithdrawal(first.id));
+      expect(result.current.scheduled).toEqual([]);
+      expect(readAppRecord('scheduledWithdrawal')).toEqual([]);
     });
 
-    it("follows one scheduled on another device, and reads one it can't use as none", () => {
+    it("follows ones scheduled on another device, from before several could be too, and leaves out what it can't use", () => {
       const { result } = renderHook(() => useWithdrawalsState());
-      const elsewhere = { id: 's1', releaseAt: at(12, 18), createdAt: at(10) };
-      act(() => {
-        seedAppRecords({ scheduledWithdrawal: elsewhere });
-        announceAppRecordsChange({ keys: ['scheduledWithdrawal'], conflict: false });
-      });
-      expect(result.current.scheduled).toEqual(elsewhere);
+      const scheduledElsewhere = (scheduledWithdrawal: unknown) =>
+        act(() => {
+          seedAppRecords({ scheduledWithdrawal });
+          announceAppRecordsChange({ keys: ['scheduledWithdrawal'], conflict: false });
+        });
+      const one = { id: 's1', releaseAt: at(12, 18), createdAt: at(10) };
+      const two = { id: 's2', releaseAt: at(15, 18), createdAt: at(10) };
+
+      scheduledElsewhere([two, { releaseAt: 'soon' }, one]);
+      expect(result.current.scheduled).toEqual([one, two]);
+      // An older TaskMint's one withdrawal
+      scheduledElsewhere(one);
+      expect(result.current.scheduled).toEqual([one]);
+      scheduledElsewhere({ releaseAt: 'soon' });
+      expect(result.current.scheduled).toEqual([]);
+      scheduledElsewhere(null);
+      expect(result.current.scheduled).toEqual([]);
+
+      // A new one is added beside the old one, now as a list
+      scheduledElsewhere(one);
+      act(() => result.current.scheduleWithdrawal(Date.parse(at(18))));
+      expect(result.current.scheduled.map(each => each.releaseAt)).toEqual([at(12, 18), at(18)]);
+    });
+
+    it('leaves out the ones a recorded withdrawal made, and drops them at the next change', () => {
+      const one = { id: 's1', releaseAt: at(12, 18), createdAt: at(10) };
+      const two = { id: 's2', releaseAt: at(15, 18), createdAt: at(10) };
+      seedAppRecords({ scheduledWithdrawal: [one, two] });
+      const { result } = renderHook(() => useWithdrawalsState());
+      expect(result.current.scheduled).toEqual([one, two]);
 
       act(() => {
-        seedAppRecords({ scheduledWithdrawal: { releaseAt: 'soon' } });
-        announceAppRecordsChange({ keys: ['scheduledWithdrawal'], conflict: false });
+        result.current.recordWithdrawal({ takenAt: at(12, 19), amountCents: 5 });
       });
-      expect(result.current.scheduled).toBeNull();
-      // The next one replaces it
-      act(() => result.current.scheduleWithdrawal(Date.parse(at(13))));
-      expect(result.current.scheduled?.releaseAt).toBe(at(13));
+      expect(result.current.scheduled).toEqual([two]);
+      // Still saved until the next change
+      expect(readAppRecord('scheduledWithdrawal')).toEqual([one, two]);
+
+      act(() => result.current.scheduleWithdrawal(Date.parse(at(19))));
+      expect(readAppRecord('scheduledWithdrawal')).toEqual([two, expect.objectContaining({ releaseAt: at(19) })]);
     });
   });
 });

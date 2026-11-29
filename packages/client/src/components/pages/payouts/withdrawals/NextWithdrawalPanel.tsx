@@ -1,7 +1,8 @@
 /**
  * When the next withdrawal opens and how much it will be, with what waiting
- * longer would add, a button to record one, and the withdrawal you scheduled
- * from the upcoming releases (to remove it). On the Calendar and Payouts.
+ * longer would add, a button to record one, and the withdrawals you scheduled
+ * from the upcoming releases (each with a button to remove it). On the
+ * Calendar and Payouts.
  */
 
 import { ReactNode, useState } from 'react';
@@ -11,6 +12,7 @@ import {
   Button,
   Collapse,
   Paper,
+  Stack,
   Table,
   TableBody,
   TableCell,
@@ -99,7 +101,7 @@ function ScheduledLine({
   const { amount } = reminder;
   const when = formatWeekdayDateTime(reminder.dueMs);
   return (
-    <Box sx={{ mt: 2, display: 'flex', alignItems: 'center', gap: 1 }}>
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
       <AlarmOnIcon fontSize="small" color="primary" />
       <Typography variant="body2" sx={{ flex: 1, minWidth: 0 }}>
         {reminder.dueMs > nowMs ? `Reminder: ${when}` : `Your scheduled withdrawal is ready (since ${when})`}
@@ -108,7 +110,7 @@ function ScheduledLine({
       <Button
         size="small"
         onClick={onRemove}
-        aria-label="Remove the scheduled withdrawal"
+        aria-label={`Remove the withdrawal scheduled for ${when}`}
         sx={{ flexShrink: 0, mr: -1.25 }}
       >
         Remove
@@ -118,7 +120,7 @@ function ScheduledLine({
 }
 
 export function NextWithdrawalPanel() {
-  const { plan, reminder, nowMs, withdrawalIntervalDays } = usePayoutData();
+  const { plan, reminders, nowMs, withdrawalIntervalDays } = usePayoutData();
   const { loadError, cancelScheduledWithdrawal } = useWithdrawals();
   const [recording, setRecording] = useState(false);
 
@@ -207,8 +209,17 @@ export function NextWithdrawalPanel() {
   return (
     <Paper component="section" aria-label="Withdrawals" sx={{ p: 3, [PHONE]: { p: 2 } }}>
       {content}
-      {reminder && !loadError && (
-        <ScheduledLine reminder={reminder} nowMs={nowMs} onRemove={cancelScheduledWithdrawal} />
+      {reminders.length > 0 && !loadError && (
+        <Stack spacing={0.5} sx={{ mt: 2 }}>
+          {reminders.map(reminder => (
+            <ScheduledLine
+              key={reminder.id}
+              reminder={reminder}
+              nowMs={nowMs}
+              onRemove={() => cancelScheduledWithdrawal(reminder.id)}
+            />
+          ))}
+        </Stack>
       )}
       {recording && <RecordWithdrawalDialog onClose={() => setRecording(false)} />}
     </Paper>

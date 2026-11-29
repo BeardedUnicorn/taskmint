@@ -26,6 +26,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use taskmint_core::contract::{
     DAILY_SUMMARY_ID, GOAL_MILESTONE_ID, LONG_RUN_REMINDER_ID, WITHDRAWAL_REMINDER_ID,
+    WITHDRAWAL_REMINDER_SLOTS,
 };
 use taskmint_core::notifications::NotificationKind;
 use taskmint_core::shell::{MenuCommand, MenuView};
@@ -95,7 +96,12 @@ pub fn id_of(kind: NotificationKind) -> i32 {
 pub fn kind_of(id: i32) -> Option<NotificationKind> {
     use NotificationKind::*;
     match id {
-        WITHDRAWAL_REMINDER_ID => Some(WithdrawalReady),
+        // One alarm per scheduled withdrawal
+        _ if (WITHDRAWAL_REMINDER_ID..WITHDRAWAL_REMINDER_ID + WITHDRAWAL_REMINDER_SLOTS)
+            .contains(&id) =>
+        {
+            Some(WithdrawalReady)
+        }
         LONG_RUN_REMINDER_ID => Some(LongRun),
         DAILY_SUMMARY_ID => Some(DailySummary),
         _ if (GOAL_MILESTONE_ID..GOAL_MILESTONE_ID + 4).contains(&id) => Some(GoalMilestone),
@@ -453,10 +459,11 @@ mod tests {
         assert_eq!(id_of(NotificationKind::General), 5000);
         assert_eq!(id_of(NotificationKind::Test), 5010);
         // The alarms a phone sets, and ids that aren't a kind's
-        assert_eq!(
-            kind_of(WITHDRAWAL_REMINDER_ID),
-            Some(NotificationKind::WithdrawalReady)
-        );
+        for withdrawal in WITHDRAWAL_REMINDER_ID..WITHDRAWAL_REMINDER_ID + WITHDRAWAL_REMINDER_SLOTS
+        {
+            assert_eq!(kind_of(withdrawal), Some(NotificationKind::WithdrawalReady));
+        }
+        assert_eq!(kind_of(WITHDRAWAL_REMINDER_ID - 1), None);
         assert_eq!(
             kind_of(LONG_RUN_REMINDER_ID),
             Some(NotificationKind::LongRun)

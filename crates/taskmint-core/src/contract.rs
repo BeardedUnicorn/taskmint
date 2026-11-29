@@ -77,6 +77,9 @@ pub const TASKS_RECORD_KEY: &str = "predefinedTasks";
 /// setting one again replaces it). A tap on an Android notification reports
 /// only its id, which is how the shell knows which page it's about.
 pub const WITHDRAWAL_REMINDER_ID: i32 = 4100;
+/// How many withdrawals can be scheduled at once: one alarm each, from
+/// WITHDRAWAL_REMINDER_ID on (4100 to 4109).
+pub const WITHDRAWAL_REMINDER_SLOTS: i32 = 10;
 pub const LONG_RUN_REMINDER_ID: i32 = 4110;
 pub const DAILY_SUMMARY_ID: i32 = 4120;
 /// The daily goal's milestones: this id for 50%, then the next three for
@@ -115,8 +118,8 @@ pub const SYNC_SCHEMA: u32 = 1;
 /// packages/client/src/services/appRecords.ts). `accountSettings` holds the
 /// settings that change the numbers (funds-release days, the withdrawal
 /// interval), so every device computes the same dates. `scheduledWithdrawal`
-/// is the withdrawal the user asked to be reminded about, so every device
-/// (the phone's alarm too) reminds them.
+/// is the list of withdrawals the user asked to be reminded about, so every
+/// device (the phone's alarms too) reminds them.
 pub const APP_RECORD_KEYS: [&str; 8] = [
     TASKS_RECORD_KEY,
     "taskNotes",
@@ -310,6 +313,9 @@ mod tests {
             ],
             [4100, 4110, 4120, 4130]
         );
+        // The withdrawal alarms stop before the long-run one
+        assert_eq!(WITHDRAWAL_REMINDER_SLOTS, 10);
+        const { assert!(WITHDRAWAL_REMINDER_ID + WITHDRAWAL_REMINDER_SLOTS <= LONG_RUN_REMINDER_ID) };
         assert_eq!(
             [
                 launch::START_WORK,

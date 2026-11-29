@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { fireEvent, screen, within } from '../../../../__tests__/setup/test-helpers';
 import {
-  createMockAmount,
   createMockPlan,
+  createMockReminder,
   createMockWithdrawal,
   renderWithMoney,
 } from '../../../../__tests__/setup/payout-test-utils';
@@ -29,7 +29,11 @@ function row(day: number, hour: number, actualCents = 1000): ReleaseScheduleRow 
 const schedule = [row(9, 12), row(10, 15), row(11, 9)];
 const table = () => screen.getByRole('table', { name: 'Upcoming releases' });
 const bodyRows = () => within(table()).getAllByRole('row').slice(1);
-const held = () => within(table()).queryAllByRole('img', { name: `Held until withdrawals open on ${OPENING}` });
+const held = (opening = OPENING) =>
+  within(table()).queryAllByRole('img', { name: `Held until withdrawals open on ${opening}` });
+/** Withdrawals open since before now. */
+const openPlan = () => createMockPlan({ isOpen: true, allowedAtMs: NOW - 60_000, opensAtMs: NOW });
+const HELD_NOTE = 'Releases with a lock wait for a withdrawal to open: the site allows one every 3 days.';
 
 describe('ReleaseScheduleTable', () => {
   it('shows nothing without upcoming releases', () => {
@@ -40,8 +44,11 @@ describe('ReleaseScheduleTable', () => {
   it('locks the releases held until withdrawals open, with a line where they open', () => {
     renderWithMoney(<ReleaseScheduleTable />, { nowMs: NOW, schedule, plan: createMockPlan() });
     expect(held()).toHaveLength(2);
+    expect(screen.getByText(HELD_NOTE)).toBeInTheDocument();
     expect(
-      screen.getByText(`Held until your next withdrawal opens on ${OPENING}: the site allows one every 3 days.`)
+      screen.getByText(
+        "Choose a release to schedule a withdrawal for it, and TaskMint reminds you when it's ready. You can schedule several, at least 3 days apart."
+      )
     ).toBeInTheDocument();
 
     const rows = bodyRows();
@@ -68,11 +75,11 @@ describe('ReleaseScheduleTable', () => {
     const { unmount: unmountOpen } = renderWithMoney(<ReleaseScheduleTable />, {
       nowMs: NOW,
       schedule,
-      plan: createMockPlan({ isOpen: true, opensAtMs: NOW }),
+      plan: openPlan(),
     });
     expect(held()).toHaveLength(0);
     expect(screen.queryByText(/Withdrawals open/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Held until your next withdrawal/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Releases with a lock/)).not.toBeInTheDocument();
     unmountOpen();
 
     // No withdrawal recorded: nothing to wait for
@@ -109,13 +116,7 @@ describe('ReleaseScheduleTable', () => {
       nowMs: NOW,
       schedule,
       plan: createMockPlan({ last: createMockWithdrawal() }),
-      reminder: {
-        id: 's1',
-        releaseMs: schedule[2].releaseMs,
-        dueMs: schedule[2].releaseMs,
-        isHeld: false,
-        amount: createMockAmount(),
-      },
+      reminders: [createMockReminder()],
     });
     const button = screen.getByRole('button', { name: 'Scheduled withdrawal for the release on Wed, Nov 11, 9:00 AM' });
     expect(button.closest('tr')).toHaveClass('Mui-selected');
@@ -126,17 +127,85 @@ describe('ReleaseScheduleTable', () => {
     renderWithMoney(<ReleaseScheduleTable />, {
       nowMs: NOW,
       schedule,
-      reminder: {
-        id: 's1',
-        releaseMs: schedule[2].releaseMs + 27_000,
-        dueMs: schedule[2].releaseMs + 59_999,
-        isHeld: false,
-        amount: createMockAmount(),
-      },
+      reminders: [createMockReminder({ releaseMs: schedule[2].releaseMs + 27_000 })],
     });
     const button = screen.getByRole('button', { name: 'Scheduled withdrawal for the release on Wed, Nov 11, 9:00 AM' });
     expect(button.closest('tr')).toHaveClass('Mui-selected');
     expect(bodyRows()[1]).not.toHaveClass('Mui-selected');
+  });
+
+  describe('with withdrawals scheduled', () => {
+    const week = [row(9, 12), row(10, 15), row(11, 9), row(12, 9), row(13, 9), row(15, 9)];
+    const first = createMockReminder();
+    // For Thursday's release, in the wait after the first: due when it ends
+    const second = createMockReminder({
+      id: 's2',
+      releaseMs: week[3].releaseMs,
+      dueMs: first.nextOpensMs,
+      isHeld: true,
+      afterMs: first.dueMs,
+    });
+    const names = () =>
+      bodyRows().map(r => within(r).queryByRole('button')?.getAttribute('aria-label') ?? r.textContent);
+
+    it('locks the releases in the wait after each one, with a line where the next one opens', () => {
+      renderWithMoney(<ReleaseScheduleTable />, {
+        nowMs: NOW,
+        schedule: week,
+        plan: createMockPlan(),
+        reminders: [first],
+      });
+      expect(names()).toEqual([
+        'Schedule a withdrawal for the release on Mon, Nov 9, 12:00 PM',
+        'Schedule a withdrawal for the release on Tue, Nov 10, 3:00 PM',
+        `Withdrawals open ${OPENING}`,
+        'Scheduled withdrawal for the release on Wed, Nov 11, 9:00 AM',
+        'Schedule a withdrawal for the release on Thu, Nov 12, 9:00 AM',
+        'Schedule a withdrawal for the release on Fri, Nov 13, 9:00 AM',
+        'Next withdrawal opens Sat, Nov 14, 9:00 AM',
+        'Schedule a withdrawal for the release on Sun, Nov 15, 9:00 AM',
+      ]);
+      expect(held()).toHaveLength(2);
+      expect(held('Sat, Nov 14, 9:00 AM')).toHaveLength(2);
+      expect(screen.getByText(HELD_NOTE)).toBeInTheDocument();
+    });
+
+    it('marks every release a scheduled withdrawal takes when its wait ends as in it', () => {
+      renderWithMoney(<ReleaseScheduleTable />, {
+        nowMs: NOW,
+        schedule: week,
+        plan: openPlan(),
+        reminders: [first, second],
+      });
+      expect(names()).toEqual([
+        'Schedule a withdrawal for the release on Mon, Nov 9, 12:00 PM',
+        'Schedule a withdrawal for the release on Tue, Nov 10, 3:00 PM',
+        'Scheduled withdrawal for the release on Wed, Nov 11, 9:00 AM',
+        'Scheduled withdrawal for the release on Thu, Nov 12, 9:00 AM',
+        'Scheduled withdrawal for the release on Fri, Nov 13, 9:00 AM',
+        'Next withdrawal opens Sat, Nov 14, 9:00 AM',
+        'Schedule a withdrawal for the release on Sun, Nov 15, 9:00 AM',
+        'Next withdrawal opens Tue, Nov 17, 9:00 AM',
+      ]);
+      expect(held('Tue, Nov 17, 9:00 AM')).toHaveLength(1);
+      expect(held('Sat, Nov 14, 9:00 AM')).toHaveLength(2);
+      expect(screen.queryAllByRole('img', { name: /Held/ })).toHaveLength(3);
+    });
+
+    it('refuses a release less than the wait before a scheduled one', () => {
+      renderWithMoney(<ReleaseScheduleTable />, {
+        nowMs: NOW,
+        schedule: week,
+        plan: openPlan(),
+        reminders: [first],
+      });
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Schedule a withdrawal for the release on Mon, Nov 9, 12:00 PM' })
+      );
+      const dialog = screen.getByRole('dialog', { name: 'Schedule withdrawal' });
+      expect(dialog).toHaveTextContent('less than 3 days before your withdrawal on Wed, Nov 11, 9:00 AM');
+      expect(within(dialog).queryByRole('button', { name: 'Schedule' })).not.toBeInTheDocument();
+    });
   });
 
   describe('on a phone', () => {
@@ -168,18 +237,14 @@ describe('ReleaseScheduleTable', () => {
       renderWithMoney(<ReleaseScheduleTable />, {
         nowMs: NOW,
         schedule,
-        reminder: {
-          id: 's1',
-          releaseMs: schedule[2].releaseMs,
-          dueMs: schedule[2].releaseMs,
-          isHeld: false,
-          amount: createMockAmount(),
-        },
+        reminders: [createMockReminder()],
       });
       const scheduled = screen.getByRole('button', {
         name: 'Scheduled withdrawal for the release on Wed, Nov 11, 9:00 AM',
       });
       expect(scheduled.closest('[role="listitem"]')).toHaveStyle({ backgroundColor: expect.anything() });
+      // Where the next one opens, after the last release
+      expect(rows().at(-1)).toHaveTextContent('Next withdrawal opens Sat, Nov 14, 9:00 AM');
       fireEvent.click(
         screen.getByRole('button', { name: 'Schedule a withdrawal for the release on Mon, Nov 9, 12:00 PM' })
       );

@@ -35,7 +35,7 @@ import { instanceRate } from './earnings';
 import { fnv1a64 } from './fnv';
 import { buildPayoutCells, buildReleaseEvents, lastImportMs } from './payoutCalculator';
 import { getInstanceDateString, instanceTaskId } from './timerHelpers';
-import { CurveAmount, DAY_MS, addRelease, classifyRelease, planReminder, planWithdrawals } from './withdrawals';
+import { CurveAmount, DAY_MS, addRelease, classifyRelease, planReminders, planWithdrawals } from './withdrawals';
 
 /** The contract's version: a reader skips a forecast with a newer one. */
 export const PAYOUT_FORECAST_SCHEMA = 1;
@@ -85,7 +85,7 @@ export interface PayoutForecast {
   recentWithdrawals: { takenAtMs: number; amountCents: number }[];
   /** When the next withdrawal is allowed; null with none recorded. */
   nextAllowedAtMs: number | null;
-  /** The withdrawal the user scheduled: for the release at releaseMs, due at dueMs. */
+  /** The soonest withdrawal the user scheduled: for the release at releaseMs, due at dueMs. */
   scheduled: { releaseMs: number; dueMs: number } | null;
   /** In every withdrawal from asOfMs on (until one takes it). */
   carried: CurveAmount;
@@ -105,7 +105,8 @@ export interface PayoutInputs {
   sessions: TaskSession[];
   tasks: Task[];
   withdrawals: Withdrawal[];
-  scheduled: ScheduledWithdrawal | null;
+  /** The ones not made yet (useWithdrawals). */
+  scheduled: ScheduledWithdrawal[];
   fundsReleaseDays: number;
   withdrawalIntervalDays: number;
 }
@@ -210,7 +211,7 @@ export function buildPayoutForecast(inputs: PayoutInputs, zone: string): PayoutF
   const carriedDays = [...carriedByDay.values()].sort((a, b) => a.day.localeCompare(b.day));
 
   const plan = planWithdrawals(events, withdrawals, intervalMs, sinceMs);
-  const reminder = planReminder(scheduled, plan, events);
+  const [reminder] = planReminders(scheduled, plan, events, intervalMs);
 
   const byDay = new Map<string, { day: string; actualCents: number; estimatedCents: number }>();
   for (const cell of cells) {

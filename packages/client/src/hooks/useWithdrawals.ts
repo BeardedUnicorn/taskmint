@@ -4,9 +4,9 @@
  * withdrawals is left exactly as it is: it's reported, and every change is
  * refused rather than written over it.
  *
- * Also the next withdrawal the user scheduled (the `scheduledWithdrawal`
- * record). It's only a reminder, so one that doesn't read is no schedule, and
- * the next one scheduled replaces it.
+ * Also the withdrawals the user scheduled (the `scheduledWithdrawal` record,
+ * a list). They're only reminders, so one that doesn't read is no schedule.
+ * Each change also drops the ones a recorded withdrawal has made.
  */
 
 import { createContext, useCallback, useContext, useMemo } from 'react';
@@ -19,10 +19,12 @@ import {
   WithdrawalInput,
   WithdrawalListSchema,
   WithdrawalSchema,
+  readScheduledWithdrawals,
 } from '../types/withdrawal';
 import { centsToDollars } from '../utils/payoutCalculator';
 import { formatCurrency } from '../utils/formatters';
 import { formatShortDateTime } from '../utils/locale';
+import { pendingScheduled } from '../utils/withdrawals';
 import { useAppRecord } from './useAppRecord';
 
 export const UNREADABLE_WITHDRAWALS =
@@ -38,11 +40,12 @@ export interface UseWithdrawalsReturn {
   updateWithdrawal: (id: string, input: WithdrawalInput) => void;
   /** Deletes it, with an Undo on the toast. */
   deleteWithdrawal: (id: string) => void;
-  /** The next withdrawal the user scheduled, or null. */
-  scheduled: ScheduledWithdrawal | null;
-  /** Schedules the next withdrawal for the release at `releaseMs`, in place of any scheduled before. */
+  /** The withdrawals the user scheduled that haven't been made yet, soonest release first. */
+  scheduled: ScheduledWithdrawal[];
+  /** Schedules a withdrawal for the release at `releaseMs`, beside the others. */
   scheduleWithdrawal: (releaseMs: number) => void;
-  cancelScheduledWithdrawal: () => void;
+  /** Takes back the scheduled withdrawal `id`. */
+  cancelScheduledWithdrawal: (id: string) => void;
 }
 
 export const WithdrawalsContext = createContext<UseWithdrawalsReturn | null>(null);
@@ -140,26 +143,38 @@ export function useWithdrawalsState(): UseWithdrawalsReturn {
     [withdrawals, save, showInfo]
   );
 
-  const [storedSchedule, setStoredSchedule] = useAppRecord<unknown>(STORAGE_KEYS.SCHEDULED_WITHDRAWAL, null);
-  const scheduled = useMemo(() => {
-    const parsedSchedule = ScheduledWithdrawalSchema.safeParse(storedSchedule);
-    return parsedSchedule.success ? parsedSchedule.data : null;
-  }, [storedSchedule]);
+  const [storedSchedule, setStoredSchedule] = useAppRecord<unknown>(STORAGE_KEYS.SCHEDULED_WITHDRAWAL, []);
+  const scheduled = useMemo(
+    () => pendingScheduled(readScheduledWithdrawals(storedSchedule), withdrawals),
+    [storedSchedule, withdrawals]
+  );
+
+  /** Applies `change` to the scheduled withdrawals, leaving out the ones a recorded withdrawal made. */
+  const changeSchedule = useCallback(
+    (change: (list: ScheduledWithdrawal[]) => ScheduledWithdrawal[]) => {
+      setStoredSchedule((previous: unknown) =>
+        change(pendingScheduled(readScheduledWithdrawals(previous), withdrawals))
+      );
+    },
+    [setStoredSchedule, withdrawals]
+  );
 
   const scheduleWithdrawal = useCallback(
     (releaseMs: number) => {
-      setStoredSchedule(
-        ScheduledWithdrawalSchema.parse({
-          id: crypto.randomUUID(),
-          releaseAt: new Date(releaseMs).toISOString(),
-          createdAt: new Date().toISOString(),
-        })
-      );
+      const added = ScheduledWithdrawalSchema.parse({
+        id: crypto.randomUUID(),
+        releaseAt: new Date(releaseMs).toISOString(),
+        createdAt: new Date().toISOString(),
+      });
+      changeSchedule(list => [...list, added]);
     },
-    [setStoredSchedule]
+    [changeSchedule]
   );
 
-  const cancelScheduledWithdrawal = useCallback(() => setStoredSchedule(null), [setStoredSchedule]);
+  const cancelScheduledWithdrawal = useCallback(
+    (id: string) => changeSchedule(list => list.filter(each => each.id !== id)),
+    [changeSchedule]
+  );
 
   return {
     withdrawals,

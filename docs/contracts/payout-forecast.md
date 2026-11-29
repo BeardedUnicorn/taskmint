@@ -36,7 +36,7 @@ All times are epoch milliseconds, all money integer cents.
 | `cutoff` | `{takenAtMs, amountCents}`: the latest withdrawal, which the curve counts from; `null` with none recorded |
 | `recentWithdrawals` | `[{takenAtMs, amountCents}]`: the withdrawals of the 92 days up to the latest, newest first, 12 at most |
 | `nextAllowedAtMs` | `cutoff.takenAtMs + withdrawalIntervalMs`; `null` with no cutoff |
-| `scheduled` | `{releaseMs, dueMs}`: the withdrawal the user scheduled in TaskMint (for the release at `releaseMs`, due at `dueMs`), or `null` |
+| `scheduled` | `{releaseMs, dueMs}`: the soonest of the withdrawals the user scheduled in TaskMint (for the release at `releaseMs`, due at `dueMs`), or `null` for none |
 | `carried` | `{actualCents, estimatedCents, pastDueCents}`: in every withdrawal from `asOfMs` on, until one takes it |
 | `carriedDays` | `[{day, actualCents, estimatedCents, pastDueCents}]`: `carried` by the work day (`YYYY-MM-DD` in `zone`) it was earned, oldest first. They add up to `carried`. |
 | `steps` | `[{atMs, day, actualCents, estimatedCents, pastDueCents, open?}]`, by `atMs` (then `day`): money from work day `day` (`YYYY-MM-DD` in `zone`) becoming withdrawable at `atMs`. Several steps may share an `atMs`, one per work day. |
