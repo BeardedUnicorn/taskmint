@@ -1,6 +1,9 @@
 # ADR 0006: Timer buttons that act with the app closed
 
-- **Status:** accepted (2026-11-19)
+- **Status:** accepted (2026-11-19); decisions 4 and 5 and the first
+  consequence amended by [ADR 0008](0008-timer-buttons-sync.md) (2026-11-29):
+  the buttons sync their change themselves, and read another device's timer
+  from the cloud before acting on it
 - **Scope:** how the Android Today widget's Start, Pause and Resume, and the
   running timer's notification's Pause, Resume and Stop, act without opening
   TaskMint

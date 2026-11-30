@@ -301,6 +301,9 @@ object Widgets {
     attempt("the timer's notification") { TimerNotices.redraw(context) }
   }
 
+  /** The Today widget and the running timer's notification: their timer button says what a press is doing (TimerSync). */
+  fun drawTimer(context: Context) = drawMoney(context)
+
   /** The Today widget's money each second (TimerTicker, which draws the notification itself). */
   fun tickMoney(context: Context) {
     redraw(context, TodayViews)

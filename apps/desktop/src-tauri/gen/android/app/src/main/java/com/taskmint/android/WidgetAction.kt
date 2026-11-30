@@ -20,17 +20,17 @@ import org.json.JSONObject
  * set or taken down, and a timer that no longer runs loses the reminders
  * that were set for a running one.
  *
- * What only the page does waits for TaskMint to be opened: cloud sync, so
- * other devices hear of it then, and the reminders for a timer started
- * here. Until the page has sent its own figures again, another device's
- * published ones are left alone (Widgets.ahead): this phone's are newer than
- * anything the cloud has.
+ * While the phone syncs with an account, the change goes to the cloud
+ * soon after, in a job (TimerSync), so other devices hear of it within
+ * seconds. Until the cloud has it, another device's published figures are
+ * left alone (Widgets.ahead): this phone's are newer than anything there.
+ * The reminders for a timer started here wait for TaskMint to be opened.
  *
- * A button is one of these only while the figures shown are the phone's own
- * (TodayViews, TimerNotices), or another device's of the same timer
- * (WidgetSync). When they're another device's of a timer the phone's data
- * may not have yet, the button opens TaskMint as it always did; so does an
- * action that couldn't be done.
+ * Over another device's figures, of a timer the phone's data may not have
+ * yet (they aren't the phone's own: TodayViews, TimerNotices), the job
+ * reads the cloud first and then acts; and so for an action the phone's
+ * data couldn't do. Without an account, or with TaskMint in front (where
+ * the page syncs), the button opens TaskMint for those, as it always did.
  *
  * The notification also says here when the user swiped it away
  * (TimerNotices.dismissed).
@@ -61,7 +61,9 @@ object TimerButtons {
   const val TAG = "TaskMintButtons"
   private const val PRESS = "com.taskmint.android.TIMER_BUTTON"
 
-  /** The notification's Stop (timer_notice.rs STOP); the others are Launch's. */
+  /** Pause and Resume (contract::launch), and the notification's Stop (timer_notice.rs STOP). */
+  const val PAUSE = "pause"
+  const val RESUME = "resume"
   const val STOP = "stop"
 
   /** Starts the task whose id follows (contract::launch START_TASK). */
@@ -83,8 +85,41 @@ object TimerButtons {
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
 
-  /** Runs `action` and shows what it came to. Reads and saves files: not on the main thread. */
+  /**
+   * Does `action`, and shows what it came to: here on the phone's own
+   * figures, or after reading the cloud (TimerSync) over another device's.
+   * Reads and saves files: not on the main thread.
+   */
   fun press(context: Context, action: String) {
+    val snapshot = Widgets.snapshot(context)
+    val linked = WidgetSync.linked(context)
+    // In front, the page syncs, and is where another device's timer is acted on
+    val inFront = WidgetSync.inFront()
+    if (snapshot?.optBoolean(Widgets.OWN) == true) {
+      val pressedAt = System.currentTimeMillis()
+      val acted = here(context, action)
+      if (acted != null) {
+        show(context, acted, pressedAt)
+        if (linked && !inFront) TimerSync.enqueue(context, null, null, pressedAt)
+        return
+      }
+    }
+    // A timer the phone's data may not have, or didn't after all: the cloud does
+    if (linked && !inFront) {
+      // A second press while the first is on its way does nothing more
+      if (TimerSync.pressing(context) == action) return
+      TimerSync.press(context, action, snapshot?.optJSONObject("timer")?.optString("task"))
+      return
+    }
+    Log.w(TAG, "$action wasn't done here; opening TaskMint for it")
+    openApp(context, action)
+  }
+
+  /**
+   * Runs `action` on the phone's data: how the timer stands after it, or
+   * null when it wasn't done (and nothing changed).
+   */
+  private fun here(context: Context, action: String): JSONObject? {
     // Ahead of the cloud from before the action runs. While TaskMint is
     // alive (in front under the notification shade, or just left) its page
     // hears of the action and sends its own figures, which says the phone
@@ -92,7 +127,6 @@ object TimerButtons {
     // after this, or the widgets would refuse other devices' figures until
     // TaskMint was next opened
     val wasAhead = Widgets.ahead(context)
-    val pressedAt = System.currentTimeMillis()
     Widgets.setAhead(context, true)
     val acted =
       runCatching { Headless.act(context.dataDir.absolutePath, action) }
@@ -100,13 +134,21 @@ object TimerButtons {
         .getOrNull()
         ?.let { runCatching { JSONObject(it) }.getOrNull() }
     if (acted == null || !acted.optBoolean("done")) {
-      Log.w(TAG, "$action wasn't done here; opening TaskMint for it")
+      Log.w(TAG, "$action wasn't done on the phone's data")
       // Nothing changed: no further ahead than before
       if (!wasAhead) Widgets.setAhead(context, false)
-      openApp(context, action)
-      return
+      return null
     }
+    return acted
+  }
 
+  /**
+   * Shows what an action pressed at `pressedAt` came to (Headless's reply:
+   * the live timer), at once: the widgets' figures moved on as the page
+   * would have written them, the notification set or taken down, and a
+   * timer that no longer runs without the reminders set for a running one.
+   */
+  fun show(context: Context, acted: JSONObject, pressedAt: Long) {
     val now = System.currentTimeMillis()
     Widgets.moveOn(context) { figures ->
       // The page's own, sent since the press, have the action already
@@ -124,10 +166,11 @@ object TimerButtons {
   }
 
   /**
-   * The action couldn't be done here: TaskMint opens for it, as the button
-   * did before. The figures are no longer taken for the phone's own, so the
-   * buttons drawn from now on open TaskMint themselves (Android may not let
-   * a receiver open it).
+   * The action couldn't be done here, and the phone can't sync it itself
+   * (no account), or TaskMint is in front: TaskMint opens for it, as the
+   * button did before. The figures are no longer taken for the phone's own,
+   * so the buttons drawn from now on open TaskMint themselves, unless the
+   * phone syncs (Android may not let a receiver open it).
    */
   private fun openApp(context: Context, action: String) {
     Widgets.snapshot(context)?.let { Widgets.save(context, it.toString(), own = false) }

@@ -1,6 +1,8 @@
 # ADR 0005: Widgets with the app closed, and the first Cloud Function
 
-- **Status:** accepted (2026-11-14)
+- **Status:** accepted (2026-11-14); decision 1 amended by
+  [ADR 0008](0008-timer-buttons-sync.md) (2026-11-29): a timer button's
+  change is synced by the phone itself
 - **Supersedes:** [ADR 0002](0002-firebase.md)'s "nothing to run or pay
   for": both projects are on the Blaze plan now, and TaskMint deploys one
   Cloud Function. Its other decisions stand.

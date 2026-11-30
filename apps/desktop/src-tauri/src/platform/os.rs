@@ -193,6 +193,40 @@ pub extern "system" fn Java_com_taskmint_android_Headless_act<'local>(
         .map_or(std::ptr::null_mut(), |reply| reply.into_raw())
 }
 
+/// A button's change, synced with the cloud with the app closed (gen/android:
+/// Headless.kt, called by TimerSync.kt's job): reads the cloud and runs
+/// `action` first when there's one ("" for none), as the account `link`
+/// (JSON) names, signed in with `id_token`, and gives headless::cloud::run's
+/// reply. Null when it couldn't be run at all.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_taskmint_android_Headless_sync<'local>(
+    mut env: jni::JNIEnv<'local>,
+    _class: jni::objects::JClass<'local>,
+    data_dir: jni::objects::JString<'local>,
+    link: jni::objects::JString<'local>,
+    id_token: jni::objects::JString<'local>,
+    action: jni::objects::JString<'local>,
+) -> jni::sys::jstring {
+    let mut text = |value: &jni::objects::JString<'local>| -> Option<String> {
+        env.get_string(value).ok().map(Into::into)
+    };
+    let reply = match (text(&data_dir), text(&link), text(&id_token), text(&action)) {
+        // A panic mustn't cross into the JVM
+        (Some(data_dir), Some(link), Some(id_token), Some(action)) => {
+            std::panic::catch_unwind(|| {
+                let action = Some(action.as_str()).filter(|action| !action.is_empty());
+                crate::headless::cloud::run(PathBuf::from(data_dir), &link, &id_token, action)
+            })
+            .ok()
+        }
+        _ => None,
+    };
+    reply
+        .and_then(|reply| env.new_string(reply).ok())
+        .map_or(std::ptr::null_mut(), |reply| reply.into_raw())
+}
+
 /// What RemindersPlugin's setTimerNotice takes (gen/android:
 /// TimerNotice.kt).
 #[cfg(target_os = "android")]

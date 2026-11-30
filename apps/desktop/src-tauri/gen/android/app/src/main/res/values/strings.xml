@@ -38,6 +38,10 @@
     <string name="widget_start">Start</string>
     <string name="widget_pause">Pause</string>
     <string name="widget_resume">Resume</string>
+    <!-- While a press is on its way (the phone reads the cloud first: TimerSync) -->
+    <string name="widget_starting">Starting…</string>
+    <string name="widget_pausing">Pausing…</string>
+    <string name="widget_resuming">Resuming…</string>
     <string name="widget_start_description">Start a timer</string>
     <string name="widget_pause_description">Pause the timer</string>
     <string name="widget_resume_description">Resume the timer</string>
@@ -67,6 +71,9 @@
     <string name="timer_notice_resume">Resume</string>
     <string name="timer_notice_switch">Switch task</string>
     <string name="timer_notice_stop">Stop</string>
+    <string name="timer_notice_pausing">Pausing…</string>
+    <string name="timer_notice_resuming">Resuming…</string>
+    <string name="timer_notice_stopping">Stopping…</string>
     <string name="timer_notice_running">Running</string>
     <string name="timer_notice_paused">Paused</string>
     <!-- "~$45 earned today" -->
@@ -77,4 +84,14 @@
     <string name="timer_notice_paused_with">Paused · %1$s</string>
     <string name="timer_notice_today">Today</string>
     <string name="timer_notice_earned">Earned</string>
+
+    <!-- TaskMint: a timer button's change, synced by the phone (TimerSync.kt):
+         what an Android before 12 shows while it runs, and what's said when
+         it couldn't be done ("Couldn't pause Writing") -->
+    <string name="timer_sync_working">Syncing the timer</string>
+    <string name="timer_sync_the_timer">the timer</string>
+    <string name="timer_sync_failed_pause">Couldn\'t pause %1$s</string>
+    <string name="timer_sync_failed_resume">Couldn\'t resume %1$s</string>
+    <string name="timer_sync_failed_stop">Couldn\'t stop %1$s</string>
+    <string name="timer_sync_failed_text">TaskMint couldn\'t reach the cloud. Tap to do it in TaskMint.</string>
 </resources>

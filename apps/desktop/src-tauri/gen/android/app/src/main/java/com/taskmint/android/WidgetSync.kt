@@ -54,7 +54,9 @@ import org.json.JSONObject
  * device publishes, and [WidgetPush] reads the figures at once.
  *
  * Of the user's data it only reads: the sessions and the rest stay the page's
- * to sync, when TaskMint is next opened. Figures are taken only when they're another
+ * to sync, when TaskMint is next opened, but for a timer button's change,
+ * which TimerSync sends itself with the account and token kept here
+ * (`signedIn`). Figures are taken only when they're another
  * device's, newer than the ones kept, from the epoch this device is linked
  * to, and in the version the widgets read; and never while the app is in
  * front, where the page's own are the newest.
@@ -182,7 +184,30 @@ object WidgetSync {
 
   private fun connected() = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
-  private fun inFront() = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+  /** Whether TaskMint is on the screen: its page syncs then. */
+  fun inFront() = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+
+  /** Whether this phone syncs with an account: a timer button's change can then be sent from here (TimerSync). */
+  fun linked(context: Context): Boolean = prefs(context).let { it.contains(LINK) && it.contains(TOKEN) }
+
+  /**
+   * The account this phone syncs with (BackgroundSyncLink, without its
+   * token, as headless/cloud.rs reads it) and an ID token for it now; null
+   * when there's none, or Firebase refused the token for good (forgotten
+   * then). Throws when Firebase couldn't be reached. Over the network: not
+   * on the main thread.
+   */
+  fun signedIn(context: Context): Pair<String, String>? {
+    val prefs = prefs(context)
+    val link = prefs.getString(LINK, null)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
+    val refreshToken = prefs.getString(TOKEN, null)?.let(::open)
+    if (refreshToken == null) {
+      clear(context)
+      return null
+    }
+    val idToken = idToken(context, link, refreshToken) ?: return null
+    return link.toString() to idToken
+  }
 
   /** Reads the published figures and shows them, if they're newer and this device's to show. */
   fun run(context: Context): Outcome {
