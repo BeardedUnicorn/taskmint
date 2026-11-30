@@ -10,7 +10,14 @@
 //! starts, builds its state around that (`AppState::over`) and hears of
 //! every change from then on, a button's included. Before the app has
 //! started nobody listens, and nothing needs to: the page reads everything
-//! when it loads, and cloud sync sends what's waiting.
+//! when it loads.
+//!
+//! With the app closed the phone syncs a button's change itself (`cloud`):
+//! it sends what a button did here, and for a timer the phone's data may not
+//! have (another device's, from the published figures) it reads the cloud
+//! first, then acts.
+
+pub mod cloud;
 
 use crate::backend::{Clock, LocalBackend, Publish, Published};
 use crate::store::JsonFileStore;
