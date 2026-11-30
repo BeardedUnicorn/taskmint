@@ -7,11 +7,15 @@ import { STORAGE_KEYS } from '../../../constants';
 import { formatDateString } from '../../../utils/dateHelpers';
 import { seedAppRecords } from '../../../testing';
 
+// The same arrays every render, as the real contexts keep them: the goal
+// monitors' clock starts again when the sessions change, and a new array
+// each render kept re-rendering (endlessly on a slow machine)
+const mockContexts = vi.hoisted(() => ({ sessions: { sessions: [] }, tasks: { tasks: [] } }));
 vi.mock('../../../contexts/SessionManagementContext', () => ({
-  useSessionManagementContext: () => ({ sessions: [] }),
+  useSessionManagementContext: () => mockContexts.sessions,
 }));
 vi.mock('../../../contexts/TaskManagementContext', () => ({
-  useTaskManagementContext: () => ({ tasks: [] }),
+  useTaskManagementContext: () => mockContexts.tasks,
 }));
 vi.mock('../../../contexts/NotificationContext', () => ({
   useNotification: () => ({ notify: vi.fn() }),
