@@ -762,6 +762,23 @@ fn an_answer_that_cant_be_read_fails() {
 }
 
 #[test]
+fn a_read_before_writing_that_cant_be_read_fails() {
+    let cloud = FakeCloud::new();
+    let phone = synced(&cloud);
+    phone.call(
+        "set_app_record",
+        json!({ "key": "predefinedTasks", "value": [
+            { "id": "t1", "name": "Writing", "createdAt": "x", "updatedAt": "x" }
+        ] }),
+    );
+    cloud.hook(|_, endpoint| {
+        (endpoint == ":batchGet").then(|| Ok((200, json!({ "not": "a list" }).to_string())))
+    });
+    assert_eq!(phone.round(&cloud, None), stopped(Reason::Failed));
+    assert_eq!(cloud.asked(), [":batchGet"]);
+}
+
+#[test]
 fn a_save_that_fails_stops_the_round() {
     let cloud = FakeCloud::new();
     let phone = synced(&cloud);
