@@ -3,7 +3,7 @@
  *
  * The one place the app turns tracked time into money: rate × time. Every
  * page (Sessions, Tasks, History and its charts, Payouts estimates and the
- * daily goal) goes through these, so the same time gives the same number
+ * goals) goes through these, so the same time gives the same number
  * everywhere.
  *
  * Each timer earns at the rate captured for it: its session's, from the task
@@ -17,7 +17,7 @@
 
 import { Task } from '../types/task';
 import { TaskSession, TimeEntry, TimerInstance, TimerState } from '../types/timer';
-import { getInstanceElapsedMs, getTimersOnDate } from './timerHelpers';
+import { getInstanceElapsedMs, getTimersBetween } from './timerHelpers';
 
 const MS_PER_HOUR = 3_600_000;
 
@@ -94,8 +94,19 @@ export function sessionEarnings(session: TaskSession, tasks: Task[], nowMs: numb
  * matching how every page buckets time by day.
  */
 export function earningsOnDate(sessions: TaskSession[], tasks: Task[], date: string, nowMs: number): number {
+  return earningsBetween(sessions, tasks, date, date, nowMs);
+}
+
+/** Live earnings for the local days `from` to `to` (YYYY-MM-DD, inclusive), each timer on the day it started. */
+export function earningsBetween(
+  sessions: TaskSession[],
+  tasks: Task[],
+  from: string,
+  to: string,
+  nowMs: number
+): number {
   return sessions.reduce(
-    (total, session) => total + timersEarnings(getTimersOnDate(session, date), session, tasks, nowMs),
+    (total, session) => total + timersEarnings(getTimersBetween(session, from, to), session, tasks, nowMs),
     0
   );
 }

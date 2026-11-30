@@ -88,6 +88,9 @@ pub const DAILY_SUMMARY_ID: i32 = 4120;
 /// The daily goal's milestones: this id for 50%, then the next three for
 /// 75%, 100% and well past it.
 pub const GOAL_MILESTONE_ID: i32 = 4130;
+/// The weekly goal's milestones, after the daily goal's four: this id for
+/// 50%, then the next three for 75%, 100% and well past it (4134 to 4137).
+pub const WEEKLY_GOAL_MILESTONE_ID: i32 = 4134;
 
 /// What a launcher shortcut or a home-screen widget's button asks the app to
 /// do (Android opens the app with it; MainActivity keeps it for the page,
@@ -122,8 +125,10 @@ pub const SYNC_SCHEMA: u32 = 1;
 /// settings that change the numbers (funds-release days, the withdrawal
 /// interval), so every device computes the same dates. `scheduledWithdrawal`
 /// is the list of withdrawals the user asked to be reminded about, so every
-/// device (the phone's alarms too) reminds them.
-pub const APP_RECORD_KEYS: [&str; 8] = [
+/// device (the phone's alarms too) reminds them. `weeklyGoal` and
+/// `weeklyGoalAchievements` are the weekly goal and each week's target, kept
+/// apart from the daily goal's records (an older device skips them whole).
+pub const APP_RECORD_KEYS: [&str; 10] = [
     TASKS_RECORD_KEY,
     "taskNotes",
     "noteTemplates",
@@ -132,6 +137,8 @@ pub const APP_RECORD_KEYS: [&str; 8] = [
     "withdrawals",
     "accountSettings",
     "scheduledWithdrawal",
+    "weeklyGoal",
+    "weeklyGoalAchievements",
 ];
 
 // ============================================================================
@@ -312,16 +319,18 @@ mod tests {
                 WITHDRAWAL_REMINDER_ID,
                 LONG_RUN_REMINDER_ID,
                 DAILY_SUMMARY_ID,
-                GOAL_MILESTONE_ID
+                GOAL_MILESTONE_ID,
+                WEEKLY_GOAL_MILESTONE_ID
             ],
-            [4100, 4110, 4120, 4130]
+            [4100, 4110, 4120, 4130, 4134]
         );
         // The withdrawal alarms stop before the long-run one
         assert_eq!(WITHDRAWAL_REMINDER_SLOTS, 10);
         const { assert!(WITHDRAWAL_REMINDER_ID + WITHDRAWAL_REMINDER_SLOTS <= LONG_RUN_REMINDER_ID) };
-        // After the goal milestones' four
+        // The weekly goal's four after the daily goal's four, then the notice
         assert_eq!(WITHDRAWAL_NOTICE_ID, 4140);
-        const { assert!(GOAL_MILESTONE_ID + 4 <= WITHDRAWAL_NOTICE_ID) };
+        const { assert!(GOAL_MILESTONE_ID + 4 <= WEEKLY_GOAL_MILESTONE_ID) };
+        const { assert!(WEEKLY_GOAL_MILESTONE_ID + 4 <= WITHDRAWAL_NOTICE_ID) };
         assert_eq!(
             [
                 launch::START_WORK,
@@ -356,7 +365,9 @@ mod tests {
                 "dailyGoalAchievements",
                 "withdrawals",
                 "accountSettings",
-                "scheduledWithdrawal"
+                "scheduledWithdrawal",
+                "weeklyGoal",
+                "weeklyGoalAchievements"
             ]
         );
         assert_eq!(DEEP_LINK_SCHEME, "taskmint");

@@ -5,4 +5,4 @@
  * ones such as the summary time are ignored). Until the app sends them, the
  * defaults keep reminders working.
  */
-export type NotificationPrefs = { desktopEnabled: boolean, sound: boolean, goalMilestones: boolean, longRunReminder: boolean, idlePause: boolean, workLogCapture: boolean, backupFailure: boolean, backupSuccess: boolean, dailySummary: boolean, errorsWhileAway: boolean, };
+export type NotificationPrefs = { desktopEnabled: boolean, sound: boolean, goalMilestones: boolean, weeklyGoalMilestones: boolean, longRunReminder: boolean, idlePause: boolean, workLogCapture: boolean, backupFailure: boolean, backupSuccess: boolean, dailySummary: boolean, errorsWhileAway: boolean, };

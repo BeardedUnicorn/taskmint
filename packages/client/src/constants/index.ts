@@ -9,6 +9,8 @@ export const STORAGE_KEYS = {
   TASK_NOTES: 'taskNotes',
   DAILY_GOAL: 'dailyGoal',
   DAILY_GOAL_ACHIEVEMENTS: 'dailyGoalAchievements',
+  WEEKLY_GOAL: 'weeklyGoal',
+  WEEKLY_GOAL_ACHIEVEMENTS: 'weeklyGoalAchievements',
   FUNDS_RELEASE_DAYS: 'fundsReleaseDays',
   WITHDRAWALS: 'withdrawals',
   WITHDRAWAL_INTERVAL_DAYS: 'withdrawalIntervalDays',

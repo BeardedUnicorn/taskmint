@@ -103,9 +103,10 @@ export function isBackupDue(config: BackupConfig): boolean {
  * "2": adds `data.workLogs`, and import restores `data.sessions` (v1 files
  * carried sessions that import ignored). "3": adds `data.accountSettings`
  * (the payout settings record) and `data.settings` (the exporting device's
- * own settings). Older files still import.
+ * own settings). "4": adds `data.weeklyGoal` and `data.weeklyGoalAchievements`
+ * (the weekly goal and each week's target). Older files still import.
  */
-export const BACKUP_FORMAT_VERSION = '3';
+export const BACKUP_FORMAT_VERSION = '4';
 
 // Records stay untyped here; see the schema comment for where they are checked.
 const recordList = z.array(z.any());
@@ -126,6 +127,8 @@ export const BackupFileSchema = z.object({
     taskNotes: recordList.optional(),
     dailyGoal: z.any().optional(),
     goalAchievements: recordList.optional(),
+    weeklyGoal: z.any().optional(),
+    weeklyGoalAchievements: recordList.optional(),
     withdrawals: recordList.optional(),
     accountSettings: z.any().optional(),
     // The device settings; anything here that doesn't read is skipped

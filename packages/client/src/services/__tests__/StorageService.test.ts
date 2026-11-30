@@ -153,6 +153,28 @@ describe('StorageService', () => {
       await service.setGoalAchievements([achievement]);
       expect(await service.getGoalAchievements()).toEqual([achievement]);
     });
+
+    it('keeps the weekly goal and its weeks in their own records', async () => {
+      seedAppRecords({});
+      const weekly = { ...goal, targetAmount: 1000, lastNotificationDate: '2026-09-27' };
+      await service.setWeeklyGoal(weekly);
+      expect(await service.getWeeklyGoal()).toEqual(weekly);
+      expect(await service.getDailyGoal()).toBeNull();
+      const week = {
+        id: 'week_2026-09-27',
+        date: '2026-09-27',
+        goalAmount: 1000,
+        earnedAmount: 640,
+        currency: 'USD',
+        percentageAchieved: 64,
+        status: 'missed' as const,
+        difference: -360,
+        recordedAt: '2026-10-01T23:00:00.000Z',
+      };
+      await service.setWeeklyGoalAchievements([week]);
+      expect(await service.getWeeklyGoalAchievements()).toEqual([week]);
+      expect(await service.getGoalAchievements()).toEqual([]);
+    });
   });
 
   describe('withdrawals', () => {

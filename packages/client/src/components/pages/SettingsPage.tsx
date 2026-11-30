@@ -14,7 +14,7 @@ import { ArrowBack as BackIcon, ChevronRight } from '@mui/icons-material';
 import {
   AppearanceSettingsSection,
   BackupSettingsSection,
-  DailyGoalSettings,
+  GoalSettings,
   DataManagementSection,
   PrivacySettingsSection,
 } from './settings';
@@ -37,7 +37,7 @@ const SECTION_COMPONENTS: Record<SettingsSectionId, ComponentType> = {
   appearance: AppearanceSettingsSection,
   payouts: PayoutSettingsSection,
   idle: InactivitySettingsSection,
-  goal: DailyGoalSettings,
+  goal: GoalSettings,
   notifications: NotificationSettingsSection,
   backups: BackupSettingsSection,
   data: DataManagementSection,
@@ -92,8 +92,8 @@ function useSections(): ListedSection[] {
 }
 
 const SUBTITLE = {
-  withIdle: "Appearance, payouts, idle detection, your daily goal, notifications, backups, data and what's new",
-  withoutIdle: "Appearance, payouts, your daily goal, notifications, data and what's new",
+  withIdle: "Appearance, payouts, idle detection, your goals, notifications, backups, data and what's new",
+  withoutIdle: "Appearance, payouts, your goals, notifications, data and what's new",
 };
 
 /** A phone's Settings: the list of sections, or the one picked from it. */

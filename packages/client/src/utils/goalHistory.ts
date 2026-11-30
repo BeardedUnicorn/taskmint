@@ -1,30 +1,36 @@
 /**
  * Goal History
  *
- * The Reports "Daily Goal Achievements" rows. Each day's target comes from
- * the record saved that day (so a later target change doesn't rewrite it),
- * or the current goal for days without one. The earned amount is always
- * recomputed from tracked time with the shared earnings rules, so edits,
- * Add time and work-log imports correct past days.
+ * History's goal rows: the daily goal's day by day, the weekly goal's week by
+ * week (a week by its Sunday). Each period's target comes from the record
+ * saved then (so a later target change doesn't rewrite it), or the current
+ * goal for periods without one. The earned amount is always recomputed from
+ * tracked time with the shared earnings rules, so edits, Add time and
+ * work-log imports correct past periods. A week counts in a range when any of
+ * its days does, with all of its days' earnings.
  */
 
 import { DailyGoal, DailyGoalAchievement } from '../types/goal';
 import { Task } from '../types/task';
 import { TimeEntry } from '../types/timer';
 import { entryEarnings } from './earnings';
+import { GoalPeriod, periodEnd, periodStart } from './goalPeriods';
 
 export interface GoalHistoryInput {
+  /** The daily goal's days (the default) or the weekly goal's weeks. */
+  period?: GoalPeriod;
   startDate: string; // YYYY-MM-DD, inclusive
   endDate: string; // YYYY-MM-DD, inclusive
   timeEntries: TimeEntry[];
   tasks: Task[];
-  /** Saved day records; only their target (goalAmount) is used. */
+  /** Saved period records; only their target (goalAmount) is used. */
   records: DailyGoalAchievement[];
   currentGoal: DailyGoal | null;
   nowMs?: number;
 }
 
 export function buildGoalHistory({
+  period = 'day',
   startDate,
   endDate,
   timeEntries,
@@ -33,12 +39,15 @@ export function buildGoalHistory({
   currentGoal,
   nowMs = Date.now(),
 }: GoalHistoryInput): DailyGoalAchievement[] {
-  const inRange = (day: string) => day >= startDate && day <= endDate;
+  // A period (by its first day) with a day in the range
+  const inRange = (start: string) => start <= endDate && periodEnd(period, start) >= startDate;
 
   const earnedByDay = new Map<string, number>();
   for (const entry of timeEntries) {
-    if (!entry.date || !inRange(entry.date) || !entry.duration) continue;
-    earnedByDay.set(entry.date, (earnedByDay.get(entry.date) ?? 0) + entryEarnings(entry, tasks));
+    if (!entry.date || !entry.duration) continue;
+    const start = periodStart(period, entry.date);
+    if (!inRange(start)) continue;
+    earnedByDay.set(start, (earnedByDay.get(start) ?? 0) + entryEarnings(entry, tasks));
   }
 
   const recordByDay = new Map(records.filter(r => inRange(r.date)).map(r => [r.date, r]));

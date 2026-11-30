@@ -17,13 +17,13 @@ import { getBackend } from '../backend';
 import { getCloudSync } from '../cloud';
 import { goalForDay } from '../components/pages/calendar/calendarMonth';
 import { useSessionManagementContext } from '../contexts/SessionManagementContext';
-import { useDailyGoalProgress } from '../contexts/DailyGoalProgressContext';
+import { useDailyGoalProgress, useWeeklyGoalProgress } from '../contexts/GoalProgressContext';
 import { useTaskManagementContext } from '../contexts/TaskManagementContext';
 import { useNotificationPreferences } from '../notifications/preferences';
 import { deviceZone } from '../utils/payoutForecast';
 import { type PublishedMark, publishedWidgets, widgetsDue } from '../widgets/publishedWidgets';
 import { widgetSnapshot } from '../widgets/widgetSnapshot';
-import { useDailyGoals } from './useDailyGoals';
+import { useDailyGoals } from './useGoals';
 import { usePayoutData } from './usePayoutData';
 import { useWithdrawals } from './useWithdrawals';
 
@@ -31,6 +31,7 @@ import { useWithdrawals } from './useWithdrawals';
 export function useHomeWidgets(): void {
   const payout = usePayoutData();
   const goal = useDailyGoalProgress();
+  const weeklyGoal = useWeeklyGoalProgress();
   const { sessions } = useSessionManagementContext();
   const { tasks } = useTaskManagementContext();
   const { withdrawals } = useWithdrawals();
@@ -38,10 +39,10 @@ export function useHomeWidgets(): void {
   const goalFor = useMemo(() => goalForDay(achievements, currentGoal), [achievements, currentGoal]);
   const ready = !payout.isLoading;
   const snapshot = useMemo(
-    () => JSON.stringify(widgetSnapshot({ payout, goal, sessions, tasks, withdrawals, goalFor })),
+    () => JSON.stringify(widgetSnapshot({ payout, goal, weeklyGoal, sessions, tasks, withdrawals, goalFor })),
     // The payout data ticks every second while a timer runs; the text
     // only changes about once a minute, and only a change is sent
-    [payout, goal, sessions, tasks, withdrawals, goalFor]
+    [payout, goal, weeklyGoal, sessions, tasks, withdrawals, goalFor]
   );
 
   useEffect(() => {

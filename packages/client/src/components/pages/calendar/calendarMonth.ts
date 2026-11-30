@@ -57,6 +57,12 @@ export function dayGoalPercent(day: CalendarDay): number | null {
   return day.goal && dayWorked(day) ? (day.earnedCents / 100 / day.goal) * 100 : null;
 }
 
+/** How much of the weekly goal a week with work earned (100 = met, can go past), or null without a goal or work. */
+export function weekGoalPercent(week: CalendarWeek): number | null {
+  const worked = week.earnedCents > 0 || week.timeMs > 0;
+  return week.goal && worked ? (week.earnedCents / 100 / week.goal) * 100 : null;
+}
+
 export interface CalendarDay {
   /** YYYY-MM-DD */
   date: string;
@@ -88,6 +94,8 @@ export interface CalendarWeek {
   earnedCents: number;
   estimatedCents: number;
   timeMs: number;
+  /** The weekly goal in dollars, when one applies to the week. */
+  goal: number | null;
 }
 
 export interface CalendarMonthSummary {
@@ -111,7 +119,11 @@ export interface CalendarMonth {
   isEmpty: boolean;
 }
 
-/** A day's goal (dollars): what it was that day when recorded, else today's goal, or null for none. */
+/**
+ * A period's goal (dollars) by its first day: what it was then when recorded,
+ * else the current goal, or null for none. For the daily goal's records a
+ * day; for the weekly goal's, a week by its Sunday.
+ */
 export function goalForDay(
   achievements: DailyGoalAchievement[],
   currentGoal: DailyGoal | null
@@ -131,6 +143,8 @@ export interface CalendarMonthInput {
   nowMs: number;
   /** The daily goal (dollars) for a day, or null. */
   goalFor: (date: string) => number | null;
+  /** The weekly goal (dollars) for a week, by its Sunday, or null; none without it. */
+  weekGoalFor?: (sunday: string) => number | null;
 }
 
 function addTo(map: Map<string, number>, key: string, amount: number): void {
@@ -151,7 +165,7 @@ export function buildCalendarWeeks(
   input: CalendarMonthInput,
   month?: string
 ): CalendarWeek[] {
-  const { cells, events, withdrawals, plan, nowMs, goalFor } = input;
+  const { cells, events, withdrawals, plan, nowMs, goalFor, weekGoalFor } = input;
   const today = dayOf(nowMs);
 
   const earned = new Map<string, number>();
@@ -210,6 +224,7 @@ export function buildCalendarWeeks(
       earnedCents: days.reduce((sum, day) => sum + day.earnedCents, 0),
       estimatedCents: days.reduce((sum, day) => sum + day.estimatedCents, 0),
       timeMs: days.reduce((sum, day) => sum + day.timeMs, 0),
+      goal: weekGoalFor?.(days[0].date) ?? null,
     });
   }
   return weeks;

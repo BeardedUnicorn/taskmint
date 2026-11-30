@@ -187,4 +187,11 @@ describe('GoalAchievementsTable on a phone', () => {
     expect(hit).toHaveTextContent('Fri, Jan 2$100.00100% of $100.00Hit');
     expect(missed).toHaveTextContent('Thu, Jan 1$60.0060% of $100.00Missed$40.00');
   });
+
+  it("names the weekly goal's rows by their week", () => {
+    setPhoneViewport();
+    render(<GoalAchievementsTable achievements={[day('2026-01-04', 'hit', 0)]} period="week" />);
+    const [week] = rowsOf('Weekly goal');
+    expect(week).toHaveTextContent('Week of Jan 4$100.00100% of $100.00Hit');
+  });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, within } from '../../../../__tests__/setup/test-helpers';
 import { seedAppRecords } from '../../../../testing';
-import { DailyGoalContext, UseDailyGoalsReturn } from '../../../../hooks/useDailyGoals';
+import { DailyGoalContext, UseGoalsReturn, WeeklyGoalContext } from '../../../../hooks/useGoals';
 import { DailyGoal, DailyGoalAchievement } from '../../../../types/goal';
 import { PayoutData } from '../../../../hooks/usePayoutData';
 import { PayoutDayCell } from '../../../../utils/payoutCalculator';
@@ -33,16 +33,19 @@ function cell(workDay: string, actualCents: number): PayoutDayCell {
   };
 }
 
-function renderPage(
-  data: Partial<PayoutData> = {},
-  goals: { currentGoal?: Partial<DailyGoal> | null; achievements?: Partial<DailyGoalAchievement>[] } = {}
-) {
-  const goalState = { currentGoal: goals.currentGoal ?? null, achievements: goals.achievements ?? [] };
+type Goals = { currentGoal?: Partial<DailyGoal> | null; achievements?: Partial<DailyGoalAchievement>[] };
+
+const goalState = (goals: Goals) =>
+  ({ currentGoal: goals.currentGoal ?? null, achievements: goals.achievements ?? [] }) as unknown as UseGoalsReturn;
+
+function renderPage(data: Partial<PayoutData> = {}, goals: Goals = {}, weeklyGoals: Goals = {}) {
   return render(
-    <DailyGoalContext.Provider value={goalState as unknown as UseDailyGoalsReturn}>
-      <MoneyProviders payoutData={createMockPayoutData({ nowMs: NOW, cells: [cell('2026-11-05', 63334)], ...data })}>
-        <CalendarPage />
-      </MoneyProviders>
+    <DailyGoalContext.Provider value={goalState(goals)}>
+      <WeeklyGoalContext.Provider value={goalState(weeklyGoals)}>
+        <MoneyProviders payoutData={createMockPayoutData({ nowMs: NOW, cells: [cell('2026-11-05', 63334)], ...data })}>
+          <CalendarPage />
+        </MoneyProviders>
+      </WeeklyGoalContext.Provider>
     </DailyGoalContext.Provider>
   );
 }
@@ -125,6 +128,32 @@ describe('CalendarPage', () => {
     );
     const bars = screen.getAllByRole('progressbar', { hidden: true });
     expect(bars.map(bar => bar.getAttribute('aria-valuenow'))).toEqual(['100', '25']);
+  });
+
+  it('measures each week with work against the weekly goal it had, else the current one', () => {
+    // $600 in the week of Nov 1, $100 in the week of Nov 8
+    const cells = [cell('2026-11-05', 50000), cell('2026-11-06', 10000), cell('2026-11-09', 10000)];
+    renderPage(
+      { cells },
+      {},
+      {
+        currentGoal: { isEnabled: true, targetAmount: 1000 },
+        achievements: [{ date: '2026-11-01', goalAmount: 600 }],
+      }
+    );
+    const bars = screen.getAllByRole('progressbar', { hidden: true });
+    expect(bars.map(bar => bar.getAttribute('aria-valuenow'))).toEqual(['100', '10']);
+    expect(screen.getByLabelText('Week of Nov 8: 1h 0m, $100.00; 10% of the weekly goal')).toBeTruthy();
+  });
+
+  it("shows a week's goal bar in a phone's agenda too", () => {
+    setPhoneViewport();
+    renderPage({ cells: [cell('2026-11-05', 50000)] }, {}, { currentGoal: { isEnabled: true, targetAmount: 1000 } });
+    expect(
+      screen.getByRole('listitem', { name: 'Week of Nov 1: 1h 0m, $500.00; 50% of the weekly goal' })
+    ).toBeTruthy();
+    const bars = screen.getAllByRole('progressbar', { hidden: true });
+    expect(bars.map(bar => bar.getAttribute('aria-valuenow'))).toEqual(['50']);
   });
 
   it('draws no goal bar when the goal is off', () => {

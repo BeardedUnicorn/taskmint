@@ -5,7 +5,12 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import { DAILY_SUMMARY_ID, GOAL_MILESTONE_ID, LONG_RUN_REMINDER_ID } from '@taskmint/contracts';
+import {
+  DAILY_SUMMARY_ID,
+  GOAL_MILESTONE_ID,
+  LONG_RUN_REMINDER_ID,
+  WEEKLY_GOAL_MILESTONE_ID,
+} from '@taskmint/contracts';
 import {
   createMockTask,
   createMockTaskSession,
@@ -18,14 +23,19 @@ import { goalAlarmAnnounced } from '../../utils/goalAlarms';
 import { writeLocal } from '../../utils/localStore';
 import { PLAN_INTERVAL_MS, usePhoneReminders } from '../usePhoneReminders';
 
-const goalState = vi.hoisted(() => ({ currentGoal: null as DailyGoal | null }));
-vi.mock('../useDailyGoals', () => ({ useDailyGoals: () => ({ currentGoal: goalState.currentGoal }) }));
+const goalState = vi.hoisted(() => ({ currentGoal: null as DailyGoal | null, weeklyGoal: null as DailyGoal | null }));
+vi.mock('../useGoals', () => ({
+  useDailyGoals: () => ({ currentGoal: goalState.currentGoal }),
+  useWeeklyGoals: () => ({ currentGoal: goalState.weeklyGoal }),
+}));
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
+// A Friday; its week began on Sunday the 8th
 const START = new Date(2026, 10, 13, 13, 0).getTime();
 const NOW = START + HOUR;
 const GOAL_IDS = [0, 1, 2, 3].map(index => GOAL_MILESTONE_ID + index);
+const WEEKLY_IDS = [0, 1, 2, 3].map(index => WEEKLY_GOAL_MILESTONE_ID + index);
 
 const tasks = [createMockTask({ id: 'task-1', name: 'Writing', hourlyRate: 20 })];
 const working = (paused = false) => [
@@ -67,6 +77,11 @@ describe('usePhoneReminders', () => {
       createdAt: 'x',
       updatedAt: 'x',
     };
+    goalState.weeklyGoal = {
+      ...goalState.currentGoal,
+      targetAmount: 500,
+      lastNotificationDate: '2026-11-08',
+    };
   });
 
   afterEach(() => {
@@ -76,10 +91,10 @@ describe('usePhoneReminders', () => {
   const scheduled = () => fakeBackend().platform.notifications.schedule.mock.calls.map(([alarm]) => alarm.id);
   const cancelled = () => fakeBackend().platform.notifications.cancel.mock.calls.map(([id]) => id);
 
-  it("sets the long run, the day's summary and the goal's milestones, once each", async () => {
+  it("sets the long run, the day's summary and the goals' milestones, once each", async () => {
     const { rerender } = renderReminders();
     await settle();
-    expect(scheduled()).toEqual([LONG_RUN_REMINDER_ID, DAILY_SUMMARY_ID, ...GOAL_IDS]);
+    expect(scheduled()).toEqual([LONG_RUN_REMINDER_ID, DAILY_SUMMARY_ID, ...GOAL_IDS, ...WEEKLY_IDS]);
     expect(fakeBackend().platform.notifications.schedule.mock.calls[0][0]).toMatchObject({
       atMs: START + 4 * HOUR,
       title: 'Still working?',
@@ -89,11 +104,34 @@ describe('usePhoneReminders', () => {
     rerender({ sessions: working(), ready: true });
     act(() => vi.advanceTimersByTime(PLAN_INTERVAL_MS));
     await settle();
-    expect(scheduled()).toHaveLength(6);
+    expect(scheduled()).toHaveLength(10);
     expect(cancelled()).toEqual([]);
 
-    // The goal's alarms are noted, so the app won't announce them again
-    expect(goalAlarmAnnounced(50, START + 2.5 * HOUR)).toBe(true);
+    // The goals' alarms are noted, so the app won't announce them again
+    expect(goalAlarmAnnounced('day', 50, START + 2.5 * HOUR)).toBe(true);
+    expect(goalAlarmAnnounced('week', 50, NOW + 12 * HOUR)).toBe(true);
+    expect(goalAlarmAnnounced('week', 75, NOW + 12 * HOUR)).toBe(false);
+  });
+
+  it("sets the weekly goal's milestones through to Saturday, as the weekly goal's", async () => {
+    renderReminders();
+    await settle();
+    // $20 so far this week at $20 an hour: $250 is 11.5 hours on, early Saturday
+    expect(fakeBackend().platform.notifications.schedule.mock.calls[6][0]).toEqual({
+      id: WEEKLY_GOAL_MILESTONE_ID,
+      atMs: NOW + 11.5 * HOUR,
+      kind: 'weeklyGoalMilestone',
+      title: 'Halfway to your weekly goal!',
+      body: "You've earned $250.00 of your $500.00 weekly target. Keep up the great work!",
+    });
+  });
+
+  it("follows the weekly goal's own switch", async () => {
+    writeLocal(NOTIFICATION_PREFERENCES_KEY, { weeklyGoalMilestones: false }, {});
+    renderReminders();
+    await settle();
+    expect(scheduled()).toEqual([LONG_RUN_REMINDER_ID, DAILY_SUMMARY_ID, ...GOAL_IDS]);
+    expect(cancelled()).toEqual(WEEKLY_IDS);
   });
 
   it('takes back what a pause makes moot, and moves the summary', async () => {
@@ -102,9 +140,10 @@ describe('usePhoneReminders', () => {
     rerender({ sessions: working(true), ready: true });
     await settle();
 
-    expect(cancelled()).toEqual([LONG_RUN_REMINDER_ID, ...GOAL_IDS]);
-    expect(scheduled().slice(6)).toEqual([DAILY_SUMMARY_ID]);
-    expect(goalAlarmAnnounced(50, START + 2.5 * HOUR)).toBe(false);
+    expect(cancelled()).toEqual([LONG_RUN_REMINDER_ID, ...GOAL_IDS, ...WEEKLY_IDS]);
+    expect(scheduled().slice(10)).toEqual([DAILY_SUMMARY_ID]);
+    expect(goalAlarmAnnounced('day', 50, START + 2.5 * HOUR)).toBe(false);
+    expect(goalAlarmAnnounced('week', 50, NOW + 12 * HOUR)).toBe(false);
   });
 
   it("reminds after the default hours when none are set (a phone's switch is the off)", async () => {
@@ -122,14 +161,14 @@ describe('usePhoneReminders', () => {
     renderReminders();
     await settle();
     expect(scheduled()).toEqual([]);
-    expect(cancelled()).toEqual([LONG_RUN_REMINDER_ID, DAILY_SUMMARY_ID, ...GOAL_IDS]);
+    expect(cancelled()).toEqual([LONG_RUN_REMINDER_ID, DAILY_SUMMARY_ID, ...GOAL_IDS, ...WEEKLY_IDS]);
   });
 
   it("doesn't note a goal alarm the system didn't set", async () => {
     fakeBackend().platform.notifications.schedule.mockResolvedValue(false);
     renderReminders();
     await settle();
-    expect(goalAlarmAnnounced(50, START + 2.5 * HOUR)).toBe(false);
+    expect(goalAlarmAnnounced('day', 50, START + 2.5 * HOUR)).toBe(false);
   });
 
   it('logs an alarm that fails', async () => {

@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { GoalFooter } from '../GoalFooter';
-import { DailyGoalProvider } from '../../../contexts/DailyGoalContext';
-import { DailyGoalProgressProvider } from '../../../contexts/DailyGoalProgressContext';
+import { GoalProvider } from '../../../contexts/GoalContext';
+import { GoalProgressProvider } from '../../../contexts/GoalProgressContext';
 import { STORAGE_KEYS } from '../../../constants';
 import { formatDateString } from '../../../utils/dateHelpers';
 import { seedAppRecords } from '../../../testing';
@@ -24,11 +24,11 @@ describe('GoalFooter', () => {
 
   it('renders nothing without a goal', () => {
     const { container } = render(
-      <DailyGoalProvider>
-        <DailyGoalProgressProvider>
+      <GoalProvider>
+        <GoalProgressProvider>
           <GoalFooter collapsed={false} />
-        </DailyGoalProgressProvider>
-      </DailyGoalProvider>
+        </GoalProgressProvider>
+      </GoalProvider>
     );
     expect(container).toBeEmptyDOMElement();
   });
@@ -48,18 +48,38 @@ describe('GoalFooter', () => {
     });
 
     render(
-      <DailyGoalProvider>
-        <DailyGoalProgressProvider>
+      <GoalProvider>
+        <GoalProgressProvider>
           <GoalFooter collapsed={false} />
-        </DailyGoalProgressProvider>
-      </DailyGoalProvider>
+        </GoalProgressProvider>
+      </GoalProvider>
     );
 
     expect(screen.getByText(/€0\.00 of €200\.00/)).toBeInTheDocument();
   });
 
+  it("shows this week's progress under today's, a ring each when collapsed", () => {
+    const now = new Date().toISOString();
+    const goal = { currency: 'USD', isEnabled: true, lastNotifiedPercent: 0, createdAt: now, updatedAt: now };
+    seedAppRecords({
+      [STORAGE_KEYS.DAILY_GOAL]: { ...goal, targetAmount: 200, lastNotificationDate: '' },
+      [STORAGE_KEYS.WEEKLY_GOAL]: { ...goal, targetAmount: 1000, lastNotificationDate: '' },
+    });
+
+    render(
+      <GoalProvider>
+        <GoalProgressProvider>
+          <GoalFooter collapsed />
+        </GoalProgressProvider>
+      </GoalProvider>
+    );
+
+    expect(screen.getByRole('img', { name: "Today's goal: $0.00 of $200.00 (0%)" })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: "This week's goal: $0.00 of $1,000.00 (0%)" })).toBeInTheDocument();
+  });
+
   it('needs the progress provider', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    expect(() => render(<GoalFooter collapsed={false} />)).toThrow(/DailyGoalProgressProvider/);
+    expect(() => render(<GoalFooter collapsed={false} />)).toThrow(/GoalProgressProvider/);
   });
 });

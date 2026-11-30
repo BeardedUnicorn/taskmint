@@ -14,7 +14,7 @@ import { useOpenedFromLink } from '../settings/settingsLink';
 vi.mock('../settings', () => ({
   AppearanceSettingsSection: () => <div>Appearance section</div>,
   BackupSettingsSection: () => <div>Backups section</div>,
-  DailyGoalSettings: () => <div>Goal section</div>,
+  GoalSettings: () => <div>Goal section</div>,
   DataManagementSection: () => <div>Data section</div>,
   PrivacySettingsSection: () => <div>Privacy section</div>,
 }));
@@ -88,9 +88,7 @@ describe('SettingsPage', () => {
     expect(labels).not.toContain('Cloud sync');
     expect(labels).toHaveLength(SETTINGS_SECTIONS.length - 3);
     expect(screen.queryByText('Idle section')).not.toBeInTheDocument();
-    expect(
-      screen.getByText("Appearance, payouts, your daily goal, notifications, data and what's new")
-    ).toBeInTheDocument();
+    expect(screen.getByText("Appearance, payouts, your goals, notifications, data and what's new")).toBeInTheDocument();
   });
 
   it("adds the shell's own sections after the built-in ones, with About last", () => {

@@ -18,8 +18,10 @@ vi.mock('../../contexts/NotificationContext', () => ({
 }));
 
 let mockGoal: DailyGoal | null = null;
-vi.mock('../useDailyGoals', () => ({
+const mockWeeklyGoal: DailyGoal | null = null;
+vi.mock('../useGoals', () => ({
   useDailyGoals: () => ({ currentGoal: mockGoal }),
+  useWeeklyGoals: () => ({ currentGoal: mockWeeklyGoal }),
 }));
 
 const HOUR = 3_600_000;
@@ -153,8 +155,49 @@ describe('buildDailySummary', () => {
     });
     expect(summary).toEqual({
       title: 'Today: 2h 30m tracked',
-      message: '€150.00 earned across 1 task · 75% of your €200.00 goal · a timer is still running',
+      message: '€150.00 earned across 1 task · 75% of your €200.00 daily goal · a timer is still running',
     });
+  });
+
+  it('adds the week so far against the weekly goal, from its Sunday', () => {
+    const sessions = [
+      finished('s-1', 'task-1', at(9), 2),
+      // Tuesday the 13th, this week; Saturday the 10th, last week's
+      finished('s-tue', 'task-1', new Date(2026, 9, 13, 9), 3),
+      finished('s-sat', 'task-1', new Date(2026, 9, 10, 9), 1),
+    ];
+    const summary = buildDailySummary({
+      sessions,
+      tasks,
+      goal: goal(),
+      weeklyGoal: goal({ targetAmount: 1000, lastNotificationDate: '2026-10-11' }),
+      date: '2026-10-14',
+      nowMs,
+    });
+    expect(summary?.message).toBe(
+      '$120.00 earned across 1 task · 60% of your $200.00 daily goal · 30% of your $1,000.00 weekly goal'
+    );
+    // A weekly goal alone, and one turned off
+    expect(
+      buildDailySummary({
+        sessions,
+        tasks,
+        goal: null,
+        weeklyGoal: goal({ targetAmount: 1000 }),
+        date: '2026-10-14',
+        nowMs,
+      })?.message
+    ).toBe('$120.00 earned across 1 task · 30% of your $1,000.00 weekly goal');
+    expect(
+      buildDailySummary({
+        sessions,
+        tasks,
+        goal: null,
+        weeklyGoal: goal({ isEnabled: false }),
+        date: '2026-10-14',
+        nowMs,
+      })?.message
+    ).toBe('$120.00 earned across 1 task');
   });
 
   it('leaves out a disabled goal', () => {

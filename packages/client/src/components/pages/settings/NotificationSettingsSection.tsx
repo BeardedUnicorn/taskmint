@@ -97,6 +97,11 @@ const REMINDERS: Kind[] = [
     description: 'Halfway, 75%, goal reached, and well past it.',
   },
   {
+    key: 'weeklyGoalMilestones',
+    label: 'Weekly goal milestones',
+    description: 'The same for the week, Sunday to Saturday.',
+  },
+  {
     key: 'withdrawalNotice',
     label: 'Persistent withdrawal notification',
     description:

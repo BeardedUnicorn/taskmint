@@ -34,7 +34,7 @@ export const SETTINGS_SECTION_LABELS: Record<SettingsSectionId, string> = {
   appearance: 'Appearance',
   payouts: 'Payouts',
   idle: 'Idle & Reminders',
-  goal: 'Daily Goal',
+  goal: 'Goals',
   notifications: 'Notifications',
   backups: 'Backups',
   data: 'Data',

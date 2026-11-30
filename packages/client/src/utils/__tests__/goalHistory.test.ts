@@ -61,6 +61,29 @@ const build = (overrides: Partial<Parameters<typeof buildGoalHistory>[0]> = {}) 
   });
 
 describe('buildGoalHistory', () => {
+  it("gives the weekly goal a row a week, by its Sunday, with all of the week's days", () => {
+    const rows = build({
+      period: 'week',
+      // From Wednesday the 14th: the week of Sunday the 11th counts whole
+      startDate: '2026-10-14',
+      endDate: '2026-10-31',
+      timeEntries: [
+        entry('2026-10-12', 2),
+        entry('2026-10-16', 2),
+        entry('2026-10-20', 1),
+        // A week wholly before the range
+        entry('2026-10-05', 3),
+      ],
+      records: [record('2026-10-11', 400)],
+      currentGoal: goal(500),
+    });
+
+    expect(rows.map(row => [row.date, row.goalAmount, row.earnedAmount, row.status])).toEqual([
+      ['2026-10-18', 500, 50, 'missed'],
+      ['2026-10-11', 400, 200, 'missed'],
+    ]);
+  });
+
   it('recomputes earnings from tracked time, ignoring the saved amount', () => {
     const rows = build({
       timeEntries: [entry('2026-10-05', 1), entry('2026-10-05', 1.5)],

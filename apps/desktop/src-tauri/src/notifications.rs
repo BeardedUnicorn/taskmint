@@ -25,8 +25,8 @@ use crate::timer_notice::{self, TIMER_NOTICE_ID};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use taskmint_core::contract::{
-    DAILY_SUMMARY_ID, GOAL_MILESTONE_ID, LONG_RUN_REMINDER_ID, WITHDRAWAL_NOTICE_ID,
-    WITHDRAWAL_REMINDER_ID, WITHDRAWAL_REMINDER_SLOTS,
+    DAILY_SUMMARY_ID, GOAL_MILESTONE_ID, LONG_RUN_REMINDER_ID, WEEKLY_GOAL_MILESTONE_ID,
+    WITHDRAWAL_NOTICE_ID, WITHDRAWAL_REMINDER_ID, WITHDRAWAL_REMINDER_SLOTS,
 };
 use taskmint_core::notifications::NotificationKind;
 use taskmint_core::shell::{MenuCommand, MenuView};
@@ -59,15 +59,15 @@ struct PostedNotification<'a> {
 pub fn channel_of(kind: NotificationKind) -> Channel {
     use NotificationKind::*;
     match kind {
-        GoalMilestone | LongRun | IdlePause | DailySummary | WithdrawalReady | Test => {
-            Channel::Reminders
-        }
+        GoalMilestone | WeeklyGoalMilestone | LongRun | IdlePause | DailySummary
+        | WithdrawalReady | Test => Channel::Reminders,
         General | WorkLogCapture | BackupFailure | BackupSuccess | Error => Channel::Activity,
     }
 }
 
-/// Every kind, for `kind_of`.
-const KINDS: [NotificationKind; 11] = {
+/// Every kind, for `kind_of`. A new kind goes at the end: a kind's place
+/// here is its id.
+const KINDS: [NotificationKind; 12] = {
     use NotificationKind::*;
     [
         General,
@@ -81,6 +81,7 @@ const KINDS: [NotificationKind; 11] = {
         Error,
         WithdrawalReady,
         Test,
+        WeeklyGoalMilestone,
     ]
 };
 
@@ -106,6 +107,9 @@ pub fn kind_of(id: i32) -> Option<NotificationKind> {
         LONG_RUN_REMINDER_ID => Some(LongRun),
         DAILY_SUMMARY_ID => Some(DailySummary),
         _ if (GOAL_MILESTONE_ID..GOAL_MILESTONE_ID + 4).contains(&id) => Some(GoalMilestone),
+        _ if (WEEKLY_GOAL_MILESTONE_ID..WEEKLY_GOAL_MILESTONE_ID + 4).contains(&id) => {
+            Some(WeeklyGoalMilestone)
+        }
         _ => KINDS.into_iter().find(|kind| id_of(*kind) == id),
     }
 }
@@ -116,7 +120,7 @@ pub fn opens(kind: NotificationKind) -> Option<MenuCommand> {
     use NotificationKind::*;
     let page = |view| Some(MenuCommand::ShowView { view });
     match kind {
-        GoalMilestone => page(MenuView::Home),
+        GoalMilestone | WeeklyGoalMilestone => page(MenuView::Home),
         // As the summary's own Open History does
         DailySummary => page(MenuView::History),
         LongRun | IdlePause => page(MenuView::Sessions),
@@ -440,6 +444,11 @@ mod tests {
         let page = |view| Some(MenuCommand::ShowView { view });
         let cases = [
             (GoalMilestone, Channel::Reminders, page(MenuView::Home)),
+            (
+                WeeklyGoalMilestone,
+                Channel::Reminders,
+                page(MenuView::Home),
+            ),
             (DailySummary, Channel::Reminders, page(MenuView::History)),
             (LongRun, Channel::Reminders, page(MenuView::Sessions)),
             (IdlePause, Channel::Reminders, page(MenuView::Sessions)),
@@ -472,6 +481,7 @@ mod tests {
         }
         assert_eq!(id_of(NotificationKind::General), 5000);
         assert_eq!(id_of(NotificationKind::Test), 5010);
+        assert_eq!(id_of(NotificationKind::WeeklyGoalMilestone), 5011);
         // The alarms a phone sets, and ids that aren't a kind's
         for withdrawal in WITHDRAWAL_REMINDER_ID..WITHDRAWAL_REMINDER_ID + WITHDRAWAL_REMINDER_SLOTS
         {
@@ -493,7 +503,13 @@ mod tests {
         for milestone in GOAL_MILESTONE_ID..GOAL_MILESTONE_ID + 4 {
             assert_eq!(kind_of(milestone), Some(NotificationKind::GoalMilestone));
         }
-        assert_eq!(kind_of(GOAL_MILESTONE_ID + 4), None);
+        for milestone in WEEKLY_GOAL_MILESTONE_ID..WEEKLY_GOAL_MILESTONE_ID + 4 {
+            assert_eq!(
+                kind_of(milestone),
+                Some(NotificationKind::WeeklyGoalMilestone)
+            );
+        }
+        assert_eq!(kind_of(WEEKLY_GOAL_MILESTONE_ID + 4), None);
         assert_eq!(kind_of(4999), None);
         assert_eq!(kind_of(TIMER_NOTICE_ID), None);
     }

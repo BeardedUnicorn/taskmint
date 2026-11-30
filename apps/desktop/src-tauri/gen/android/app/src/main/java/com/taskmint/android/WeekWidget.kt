@@ -78,6 +78,15 @@ object WeekViews : WidgetKind {
     // A column needs four columns' width for an amount ("~$123") to fit under it
     views.setViewVisibility(R.id.amounts, visible(fit.height == Height.TALL && fit.roomy))
 
+    // Toward the weekly goal, under the header (the widget is two rows at
+    // its least): none without one (or from an older TaskMint)
+    val weekGoal = week.whole("goalPercent")
+    views.setViewVisibility(R.id.week_goal, visible(weekGoal != null))
+    views.setTextViewText(
+      R.id.week_goal,
+      if (weekGoal == null) "" else context.getString(R.string.widget_week_goal_percent, weekGoal)
+    )
+
     val goal = week.whole("goalLevel")
     views.setViewVisibility(R.id.goal_line, visible(goal != null))
     if (goal != null) views.setInt(R.id.goal_line, "setImageLevel", goal)

@@ -24,7 +24,7 @@ import { NextWithdrawalPanel } from '../payouts/withdrawals/NextWithdrawalPanel'
 import { useNavigation } from '../../../contexts/NavigationContext';
 import { useSessionManagementContext } from '../../../contexts/SessionManagementContext';
 import { useTaskManagementContext } from '../../../contexts/TaskManagementContext';
-import { useDailyGoalProgress } from '../../../contexts/DailyGoalProgressContext';
+import { useDailyGoalProgress, useWeeklyGoalProgress } from '../../../contexts/GoalProgressContext';
 import { usePayoutData } from '../../../hooks/usePayoutData';
 import { useNowMs } from '../../../hooks/useNowMs';
 import { TaskSession } from '../../../types/timer';
@@ -200,6 +200,7 @@ export function HomePage({ onStartWork, onAddTime }: HomePageProps) {
   const { sessions, hasLoaded } = useSessionManagementContext();
   const { isLoading: tasksLoading } = useTaskManagementContext();
   const goal = useDailyGoalProgress();
+  const weeklyGoal = useWeeklyGoalProgress();
   const { cells, today, lastImport, importIsStale } = usePayoutData();
   // One clock for the live figures, ticking only while a timer runs
   const nowMs = useNowMs(hasRunningTimer(sessions), 1000);
@@ -261,9 +262,12 @@ export function HomePage({ onStartWork, onAddTime }: HomePageProps) {
               color="primary"
             />
           </Box>
-          {goal.enabled && (
+          {(goal.enabled || weeklyGoal.enabled) && (
             <Card sx={{ p: 2, mt: 3, [PHONE]: { mt: 2 } }}>
-              <GoalProgress progress={goal} />
+              <Stack spacing={2}>
+                <GoalProgress progress={goal} period="day" />
+                <GoalProgress progress={weeklyGoal} period="week" />
+              </Stack>
             </Card>
           )}
         </Box>

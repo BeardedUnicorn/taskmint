@@ -20,6 +20,8 @@ const mockStorageService = {
   getTaskNotes: vi.fn(),
   getDailyGoal: vi.fn(),
   getGoalAchievements: vi.fn(),
+  getWeeklyGoal: vi.fn(),
+  getWeeklyGoalAchievements: vi.fn(),
   getWithdrawals: vi.fn(),
   getAccountSettings: vi.fn(),
   setTasks: vi.fn(),
@@ -27,6 +29,8 @@ const mockStorageService = {
   setTaskNotes: vi.fn(),
   setDailyGoal: vi.fn(),
   setGoalAchievements: vi.fn(),
+  setWeeklyGoal: vi.fn(),
+  setWeeklyGoalAchievements: vi.fn(),
   setWithdrawals: vi.fn(),
   setAccountSettings: vi.fn(),
 } as unknown as Mocked<StorageService>;
@@ -131,6 +135,30 @@ describe('useDataBackup', () => {
       },
     ]);
 
+    // The weekly goal and a week's target (dated its Sunday)
+    mockStorageService.getWeeklyGoal.mockResolvedValue({
+      targetAmount: 500,
+      currency: 'USD',
+      isEnabled: true,
+      lastNotifiedPercent: 0,
+      lastNotificationDate: '2023-01-01',
+      createdAt: '2023-01-01T00:00:00Z',
+      updatedAt: '2023-01-01T00:00:00Z',
+    });
+    mockStorageService.getWeeklyGoalAchievements.mockResolvedValue([
+      {
+        id: 'week-1',
+        date: '2023-01-01',
+        goalAmount: 500,
+        earnedAmount: 120,
+        currency: 'USD',
+        percentageAchieved: 24,
+        status: 'missed',
+        difference: -380,
+        recordedAt: '2023-01-01T00:00:00Z',
+      },
+    ]);
+
     mockStorageService.getWithdrawals.mockResolvedValue([
       {
         id: 'withdrawal-1',
@@ -187,7 +215,7 @@ describe('useDataBackup', () => {
 
       const backupData = await result.current.createBackupData();
 
-      expect(backupData).toHaveProperty('version', '3');
+      expect(backupData).toHaveProperty('version', '4');
       expect(backupData).toHaveProperty('exportDate');
       expect(backupData).toHaveProperty('data');
       expect(backupData.data).not.toHaveProperty('timeEntries');
@@ -196,6 +224,8 @@ describe('useDataBackup', () => {
       expect(backupData.data).toHaveProperty('taskNotes');
       expect(backupData.data).toHaveProperty('dailyGoal');
       expect(backupData.data).toHaveProperty('goalAchievements');
+      expect(backupData.data.weeklyGoal).toMatchObject({ targetAmount: 500 });
+      expect(backupData.data.weeklyGoalAchievements).toEqual([expect.objectContaining({ id: 'week-1' })]);
       expect(backupData.data.withdrawals).toEqual([
         expect.objectContaining({ id: 'withdrawal-1', amountCents: 71250 }),
       ]);
@@ -251,6 +281,8 @@ describe('useDataBackup', () => {
       expect(mockStorageService.getTaskNotes).toHaveBeenCalledTimes(1);
       expect(mockStorageService.getDailyGoal).toHaveBeenCalledTimes(1);
       expect(mockStorageService.getGoalAchievements).toHaveBeenCalledTimes(1);
+      expect(mockStorageService.getWeeklyGoal).toHaveBeenCalledTimes(1);
+      expect(mockStorageService.getWeeklyGoalAchievements).toHaveBeenCalledTimes(1);
       expect(mockStorageService.getWithdrawals).toHaveBeenCalledTimes(1);
     });
 
@@ -272,7 +304,7 @@ describe('useDataBackup', () => {
       });
 
       expect(files().save).toHaveBeenCalledWith({
-        contents: expect.stringContaining('"version": "3"'),
+        contents: expect.stringContaining('"version": "4"'),
         suggestedName: expect.stringMatching(/^taskmint_export_\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.json$/),
         format: 'json',
       });
@@ -418,7 +450,7 @@ describe('useDataBackup', () => {
       const dataJson = exportCall[0].contents;
       const parsedData = JSON.parse(dataJson);
 
-      expect(parsedData.version).toBe('3');
+      expect(parsedData.version).toBe('4');
       expect(parsedData.exportDate).toBeDefined();
       expect(parsedData.data.tasks).toHaveLength(1);
       expect(parsedData.data.noteTemplates).toHaveLength(1);
@@ -536,6 +568,8 @@ describe('useDataBackup', () => {
             taskNotes: fromFile.taskNotes,
             dailyGoal: fromFile.dailyGoal,
             dailyGoalAchievements: fromFile.goalAchievements,
+            weeklyGoal: fromFile.weeklyGoal,
+            weeklyGoalAchievements: fromFile.weeklyGoalAchievements,
             withdrawals: fromFile.withdrawals,
             accountSettings: fromFile.accountSettings,
           },
@@ -777,6 +811,28 @@ describe('useDataBackup', () => {
       const goal = await mockStorageService.getDailyGoal();
       await importFile({ data: { dailyGoal: goal } });
       expect(mockStorageService.setDailyGoal).toHaveBeenCalledWith(goal);
+      expect(mockStorageService.setWeeklyGoal).not.toHaveBeenCalled();
+    });
+
+    it("takes a merged file's weekly goal, and adds the weeks not stored yet", async () => {
+      const weeklyGoal = await mockStorageService.getWeeklyGoal();
+      const [week] = await mockStorageService.getWeeklyGoalAchievements();
+      await importFile({
+        data: {
+          weeklyGoal,
+          weeklyGoalAchievements: [
+            { ...week, id: 'other-id' },
+            { ...week, date: '2023-01-08' },
+          ],
+        },
+      });
+      expect(mockStorageService.setWeeklyGoal).toHaveBeenCalledWith(weeklyGoal);
+      // One per week: the stored copy of a week wins
+      expect(mockStorageService.setWeeklyGoalAchievements).toHaveBeenCalledWith([
+        week,
+        { ...week, date: '2023-01-08' },
+      ]);
+      expect(mockStorageService.setDailyGoal).not.toHaveBeenCalled();
     });
 
     it('leaves what a merged file lacks alone', async () => {

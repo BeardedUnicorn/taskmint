@@ -335,6 +335,11 @@ fn constants() -> Constants {
         "GOAL_MILESTONE_ID",
         json!(GOAL_MILESTONE_ID),
     );
+    out.value(
+        "The id of the phone's 50% weekly goal milestone alarm; the next three are 75%, 100% and well past it.",
+        "WEEKLY_GOAL_MILESTONE_ID",
+        json!(WEEKLY_GOAL_MILESTONE_ID),
+    );
     out.group(
         "What a launcher shortcut or a home-screen widget's button asks the app to do.",
         "LAUNCH_ACTIONS",

@@ -1,9 +1,9 @@
 /**
  * Goal Achievements Table
  *
- * Displays daily goal achievements with status, progress, and earnings data
- * Shows historical performance against daily earnings goals. A phone lists
- * the days as rows instead of a six-column table.
+ * Displays a goal's results, day by day for the daily goal or week by week
+ * for the weekly one, with status, progress, and earnings data. A phone lists
+ * the days or weeks as rows instead of a six-column table.
  */
 
 import { ReactElement, useMemo } from 'react';
@@ -29,14 +29,17 @@ import { HOVER } from '../../../theme/media';
 import { PHONE_TABLE } from './tableStyles';
 import { StackedList, StackedRow } from './StackedRows';
 import { useNarrowLayout } from '../../../hooks/useCompactLayout';
-import { formatWeekdayDate } from '../../../utils/locale';
+import { formatShortDate, formatWeekdayDate } from '../../../utils/locale';
 import { parseDateStringLocal } from '../../../utils/dateHelpers';
+import { currentPeriodStart, GOAL_PERIOD_WORDS, GoalPeriod, periodEnd } from '../../../utils/goalPeriods';
 
 export interface GoalAchievementsTableProps {
   achievements: DailyGoalAchievement[];
+  /** Whose results: the daily goal's days (the default) or the weekly goal's weeks, each dated its Sunday. */
+  period?: GoalPeriod;
 }
 
-/** A day's result: today short of the goal is still in progress. */
+/** A period's result: today's or this week's, short of the goal, is still in progress. */
 type RowKind = 'inProgress' | DailyGoalAchievement['status'];
 
 const KINDS: Record<
@@ -48,15 +51,30 @@ const KINDS: Record<
     icon: <Schedule />,
     color: 'info',
     filled: false,
-    tooltip: 'Amount remaining to reach goal today',
+    tooltip: 'Amount remaining to reach goal',
   },
   hit: { label: 'Hit', icon: <CheckCircle />, color: 'success', filled: false, tooltip: 'Exact goal achievement' },
   exceeded: { label: 'Exceeded', icon: <TrendingUp />, color: 'success', filled: true, tooltip: 'Amount over goal' },
   missed: { label: 'Missed', icon: <Cancel />, color: 'error', filled: false, tooltip: 'Amount short of goal' },
 };
 
-const kindOf = (achievement: DailyGoalAchievement): RowKind =>
-  achievement.status === 'missed' && isToday(achievement.date) ? 'inProgress' : achievement.status;
+/** Whether `date` starts the period that's going on now. */
+const isCurrent = (period: GoalPeriod, date: string) =>
+  period === 'day' ? isToday(date) : date === currentPeriodStart('week', Date.now());
+
+const kindOf = (achievement: DailyGoalAchievement, period: GoalPeriod): RowKind =>
+  achievement.status === 'missed' && isCurrent(period, achievement.date) ? 'inProgress' : achievement.status;
+
+/** The tooltip on a row's difference: an in-progress one says whose goal is still to reach. */
+const tooltipOf = (kind: RowKind, period: GoalPeriod) =>
+  kind === 'inProgress' ? `${KINDS[kind].tooltip} ${GOAL_PERIOD_WORDS[period].now}` : KINDS[kind].tooltip;
+
+/** "Week of Nov 22" for a week (by its Sunday). */
+const weekName = (date: string) => `Week of ${formatShortDate(parseDateStringLocal(date))}`;
+
+/** "Nov 22 – Nov 28" */
+const weekSpan = (date: string) =>
+  `${formatShortDate(parseDateStringLocal(date))} – ${formatShortDate(parseDateStringLocal(periodEnd('week', date)))}`;
 
 const amountSx = { fontWeight: 600, fontFamily: '"Roboto Mono", monospace' } as const;
 
@@ -85,13 +103,13 @@ function Difference({ achievement, kind }: { achievement: DailyGoalAchievement; 
   );
 }
 
-/** A phone's day: what it earned, a bar toward its goal, its status and the difference. */
-function PhoneDay({ achievement }: { achievement: DailyGoalAchievement }) {
-  const kind = kindOf(achievement);
+/** A phone's day or week: what it earned, a bar toward its goal, its status and the difference. */
+function PhoneDay({ achievement, period }: { achievement: DailyGoalAchievement; period: GoalPeriod }) {
+  const kind = kindOf(achievement, period);
   const look = KINDS[kind];
   return (
     <StackedRow
-      title={formatWeekdayDate(parseDateStringLocal(achievement.date))}
+      title={period === 'day' ? formatWeekdayDate(parseDateStringLocal(achievement.date)) : weekName(achievement.date)}
       figure={formatCurrency(achievement.earnedAmount)}
       details={
         <>
@@ -119,7 +137,8 @@ function PhoneDay({ achievement }: { achievement: DailyGoalAchievement }) {
   );
 }
 
-export function GoalAchievementsTable({ achievements }: GoalAchievementsTableProps) {
+export function GoalAchievementsTable({ achievements, period = 'day' }: GoalAchievementsTableProps) {
+  const { adjective } = GOAL_PERIOD_WORDS[period];
   // A window too narrow for the table gets the rows a phone does
   const compact = useNarrowLayout();
   // Most recent first
@@ -135,7 +154,7 @@ export function GoalAchievementsTable({ achievements }: GoalAchievementsTablePro
           No goal achievements found for the selected date range.
         </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-          Set up a daily earnings goal and start tracking to see your progress here.
+          Set up a {adjective} earnings goal and start tracking to see your progress here.
         </Typography>
       </Box>
     );
@@ -143,9 +162,9 @@ export function GoalAchievementsTable({ achievements }: GoalAchievementsTablePro
 
   if (compact) {
     return (
-      <StackedList label="Daily goal">
+      <StackedList label={period === 'day' ? 'Daily goal' : 'Weekly goal'}>
         {sortedAchievements.map(achievement => (
-          <PhoneDay key={achievement.id} achievement={achievement} />
+          <PhoneDay key={achievement.id} achievement={achievement} period={period} />
         ))}
       </StackedList>
     );
@@ -190,17 +209,17 @@ export function GoalAchievementsTable({ achievements }: GoalAchievementsTablePro
         </TableHead>
         <TableBody>
           {sortedAchievements.map(achievement => {
-            const kind = kindOf(achievement);
+            const kind = kindOf(achievement, period);
             const look = KINDS[kind];
             return (
               <TableRow key={achievement.id} hover sx={{ [HOVER]: { '&:hover': { backgroundColor: 'action.hover' } } }}>
                 <TableCell>
                   <Box>
                     <Typography variant="body2" sx={{ fontWeight: 500 }}>
-                      {formatLocalDate(achievement.date)}
+                      {period === 'day' ? formatLocalDate(achievement.date) : weekName(achievement.date)}
                     </Typography>
                     <Typography variant="caption" color="text.secondary">
-                      {formatLocalDateWithDay(achievement.date)}
+                      {period === 'day' ? formatLocalDateWithDay(achievement.date) : weekSpan(achievement.date)}
                     </Typography>
                   </Box>
                 </TableCell>
@@ -244,7 +263,7 @@ export function GoalAchievementsTable({ achievements }: GoalAchievementsTablePro
                 </TableCell>
 
                 <TableCell>
-                  <Tooltip title={look.tooltip}>
+                  <Tooltip title={tooltipOf(kind, period)}>
                     <Box>
                       <Difference achievement={achievement} kind={kind} />
                     </Box>

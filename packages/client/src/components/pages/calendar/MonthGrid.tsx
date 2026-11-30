@@ -11,9 +11,10 @@ import { Box, Typography } from '@mui/material';
 import dayjs from 'dayjs';
 import { formatDurationCompact } from '../../../utils/formatters';
 import { formattingLocale } from '../../../utils/locale';
-import { CalendarMonth, CalendarWeek } from './calendarMonth';
+import { CalendarMonth, CalendarWeek, weekGoalPercent } from './calendarMonth';
 import { describeWeek, earnedText } from './calendarText';
 import { DayCell } from './DayCell';
+import { GoalBar } from './GoalBar';
 
 /** The grid is wide enough for a column of week totals. */
 export const WITH_WEEKS = '@container calendar (min-width: 820px)';
@@ -48,6 +49,7 @@ export function keyTarget(key: string, date: string): string | null {
 
 function WeekTotal({ week }: { week: CalendarWeek }) {
   const worked = week.earnedCents > 0 || week.timeMs > 0;
+  const goalPercent = weekGoalPercent(week);
   return (
     <Box
       role="gridcell"
@@ -71,6 +73,11 @@ function WeekTotal({ week }: { week: CalendarWeek }) {
           <Typography variant="caption" color="text.secondary">
             {formatDurationCompact(week.timeMs)}
           </Typography>
+          {goalPercent !== null && (
+            <Box sx={{ alignSelf: 'stretch', mt: 0.75 }}>
+              <GoalBar percent={goalPercent} height={3} />
+            </Box>
+          )}
         </>
       )}
     </Box>

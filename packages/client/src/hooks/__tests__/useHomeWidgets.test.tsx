@@ -8,12 +8,12 @@ import { ReactNode } from 'react';
 import { renderHook } from '@testing-library/react';
 import { createMockPayoutData } from '../../__tests__/setup/payout-test-utils';
 import { SyncEngine, setCloudSyncForTest } from '../../cloud';
-import { DailyGoalProgressContext } from '../../contexts/DailyGoalProgressContext';
+import { DailyGoalProgressContext, WeeklyGoalProgressContext } from '../../contexts/GoalProgressContext';
 import { fakeBackend, installFakeBackendForTest } from '../../testing';
 import type { TaskSession } from '../../types/timer';
 import { MINUTE, NOW, cell, working } from '../../widgets/__tests__/widgetFixtures';
 import { PUBLISH_EVERY_MS } from '../../widgets/publishedWidgets';
-import { DailyGoalContext, UseDailyGoalsReturn } from '../useDailyGoals';
+import { DailyGoalContext, UseGoalsReturn } from '../useGoals';
 import { useHomeWidgets } from '../useHomeWidgets';
 import { PayoutDataContext, type PayoutData } from '../usePayoutData';
 import { UseWithdrawalsReturn, WithdrawalsContext } from '../useWithdrawals';
@@ -27,10 +27,11 @@ vi.mock('../../contexts/TaskManagementContext', () => ({
 }));
 
 const progress = { enabled: true, percent: 63.6, earned: 63.6, target: 100, currency: 'USD' };
+const weeklyProgress = { enabled: true, percent: 12.7, earned: 63.6, target: 500, currency: 'USD' };
 const goals = {
   currentGoal: { targetAmount: 100, isEnabled: true },
   achievements: [],
-} as unknown as UseDailyGoalsReturn;
+} as unknown as UseGoalsReturn;
 const withdrawals = { withdrawals: [] } as unknown as UseWithdrawalsReturn;
 
 const payout = (overrides: Partial<PayoutData> = {}) =>
@@ -51,7 +52,9 @@ describe('useHomeWidgets', () => {
       <PayoutDataContext.Provider value={data.payout}>
         <DailyGoalContext.Provider value={goals}>
           <WithdrawalsContext.Provider value={withdrawals}>
-            <DailyGoalProgressContext.Provider value={progress}>{children}</DailyGoalProgressContext.Provider>
+            <DailyGoalProgressContext.Provider value={progress}>
+              <WeeklyGoalProgressContext.Provider value={weeklyProgress}>{children}</WeeklyGoalProgressContext.Provider>
+            </DailyGoalProgressContext.Provider>
           </WithdrawalsContext.Provider>
         </DailyGoalContext.Provider>
       </PayoutDataContext.Provider>
@@ -71,8 +74,8 @@ describe('useHomeWidgets', () => {
     expect(update.mock.calls[0][0]).toMatchObject({
       version: 2,
       updatedAtMs: expect.any(Number),
-      today: { money: '~$46' },
-      week: { goalLevel: 9100 },
+      today: { money: '~$46', week: { goalPercent: 13 } },
+      week: { goalLevel: 9100, goalPercent: 13 },
     });
 
     // A second on, the running timer has a second more: the same text (and

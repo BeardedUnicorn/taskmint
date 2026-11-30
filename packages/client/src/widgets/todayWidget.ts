@@ -9,7 +9,7 @@
 import type { WidgetSnapshot } from '../backend/types';
 import type { CalendarWeek } from '../components/pages/calendar/calendarMonth';
 import { periodTotals } from '../components/pages/home/homeTotals';
-import type { DailyGoalProgressData } from '../hooks/useDailyGoalProgressMonitor';
+import type { GoalProgressData } from '../hooks/useGoalProgressMonitor';
 import type { PayoutData } from '../hooks/usePayoutData';
 import type { Task } from '../types/task';
 import { TaskSession, TimerInstance, TimerState } from '../types/timer';
@@ -126,12 +126,17 @@ function startTask(
   );
 }
 
+/** A goal's progress in whole percents, or null when it's off. */
+export const goalPercentOf = (goal: Pick<GoalProgressData, 'enabled' | 'percent'>) =>
+  goal.enabled ? Math.round(goal.percent) : null;
+
 export function todayWidget(
   payout: Pick<PayoutData, 'cells' | 'today' | 'nowMs'>,
-  goal: Pick<DailyGoalProgressData, 'enabled' | 'percent'>,
+  goal: Pick<GoalProgressData, 'enabled' | 'percent'>,
   sessions: TaskSession[],
   week: Pick<CalendarWeek, 'earnedCents' | 'estimatedCents' | 'timeMs'>,
-  tasks: Task[]
+  tasks: Task[],
+  weeklyGoal: Pick<GoalProgressData, 'enabled' | 'percent'>
 ): Pick<WidgetSnapshot, 'today' | 'timer' | 'start'> {
   const totals = periodTotals(payout.cells, payout.today, payout.today);
 
@@ -165,10 +170,11 @@ export function todayWidget(
       earning,
       // Still while the money is: a figure that moved each second would send the snapshot each second
       moneyCents: earning ? null : totals.earnedCents,
-      goalPercent: goal.enabled ? Math.round(goal.percent) : null,
+      goalPercent: goalPercentOf(goal),
       week: {
         money: widgetMoney(week.earnedCents, week.estimatedCents > 0),
         time: formatDurationCompact(week.timeMs),
+        goalPercent: goalPercentOf(weeklyGoal),
       },
     },
     timer,

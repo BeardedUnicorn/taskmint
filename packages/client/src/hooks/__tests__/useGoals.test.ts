@@ -3,7 +3,7 @@
  */
 
 import { renderHook, act } from '@testing-library/react';
-import { useDailyGoalsState as useDailyGoals } from '../useDailyGoals';
+import { useDailyGoalsState as useDailyGoals } from '../useGoals';
 import { DailyGoal, DailyGoalAchievement } from '../../types/goal';
 import { useAppRecord } from '../useAppRecord';
 
@@ -101,7 +101,7 @@ describe('useDailyGoals', () => {
     });
   });
 
-  describe('updateDailyGoal', () => {
+  describe('updateGoal', () => {
     it('should create new goal when none exists', async () => {
       const { result } = renderHook(() => useDailyGoals());
 
@@ -111,7 +111,7 @@ describe('useDailyGoals', () => {
       });
 
       await act(async () => {
-        await result.current.updateDailyGoal({
+        await result.current.updateGoal({
           targetAmount: 150,
           currency: 'EUR',
           isEnabled: true,
@@ -137,7 +137,7 @@ describe('useDailyGoals', () => {
       const { result } = renderHook(() => useDailyGoals());
 
       await act(async () => {
-        await result.current.updateDailyGoal({
+        await result.current.updateGoal({
           targetAmount: 200,
           currency: 'EUR',
         });
@@ -159,7 +159,7 @@ describe('useDailyGoals', () => {
       const { result } = renderHook(() => useDailyGoals());
 
       await act(async () => {
-        await result.current.updateDailyGoal({ targetAmount: 200 });
+        await result.current.updateGoal({ targetAmount: 200 });
       });
 
       const updatedGoal = mockSetCurrentGoal.mock.calls[0][0];
@@ -322,14 +322,14 @@ describe('useDailyGoals', () => {
       const { result } = renderHook(() => useDailyGoals());
       expect(result.current).toHaveProperty('currentGoal');
       expect(result.current).toHaveProperty('achievements');
-      expect(result.current).toHaveProperty('updateDailyGoal');
+      expect(result.current).toHaveProperty('updateGoal');
       expect(result.current).toHaveProperty('recordAchievement');
       expect(result.current).toHaveProperty('updateNotificationState');
     });
 
     it('should return functions for all methods', () => {
       const { result } = renderHook(() => useDailyGoals());
-      expect(typeof result.current.updateDailyGoal).toBe('function');
+      expect(typeof result.current.updateGoal).toBe('function');
       expect(typeof result.current.recordAchievement).toBe('function');
       expect(typeof result.current.updateNotificationState).toBe('function');
     });
@@ -344,7 +344,7 @@ describe('useDailyGoals', () => {
       const { result } = renderHook(() => useDailyGoals());
 
       await act(async () => {
-        await result.current.updateDailyGoal({ targetAmount: 250 });
+        await result.current.updateGoal({ targetAmount: 250 });
       });
 
       const updatedGoal = mockSetCurrentGoal.mock.calls[0][0];

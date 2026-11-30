@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createMockWithdrawal } from '../../../../__tests__/setup/payout-test-utils';
 import { CalendarDay, CalendarWeek } from '../calendarMonth';
-import { describeDay, describeWeek, earnedText, goalText, weekTitle } from '../calendarText';
+import { describeDay, describeWeek, earnedText, goalText, weekGoalText, weekTitle } from '../calendarText';
 
 function calendarDay(overrides: Partial<CalendarDay> = {}): CalendarDay {
   return {
@@ -28,6 +28,7 @@ const week = (overrides: Partial<CalendarWeek> = {}): CalendarWeek => ({
   earnedCents: 0,
   estimatedCents: 0,
   timeMs: 0,
+  goal: null,
   ...overrides,
 });
 
@@ -84,5 +85,16 @@ describe('describeWeek', () => {
       'Week of Nov 1: 14h 5m, ~$402.00'
     );
     expect(describeWeek(week({ earnedCents: 40200 }))).toBe('Week of Nov 1: 0m, $402.00');
+  });
+
+  it('says how a week with work did against the weekly goal it had', () => {
+    expect(describeWeek(week({ earnedCents: 40200, timeMs: 50_700_000, goal: 500 }))).toBe(
+      'Week of Nov 1: 14h 5m, $402.00; 80% of the weekly goal'
+    );
+    // Nothing to measure without work, or without a goal
+    expect(weekGoalText(week({ goal: 500 }))).toBeNull();
+    expect(describeWeek(week({ goal: 500 }))).toBe('Week of Nov 1: nothing tracked');
+    expect(weekGoalText(week({ timeMs: 3_600_000 }))).toBeNull();
+    expect(weekGoalText(week({ timeMs: 3_600_000, goal: 500 }))).toBe('0% of the weekly goal');
   });
 });

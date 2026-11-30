@@ -238,8 +238,12 @@ export interface WidgetSnapshot {
      */
     moneyCents: number | null;
     goalPercent: number | null;
-    /** This week's money and time, as Home has them (a tall widget shows them). */
-    week: { money: string; time: string };
+    /**
+     * This week's money and time, as Home has them (a tall widget shows
+     * them), and its progress toward the weekly goal in whole percents (null:
+     * no weekly goal, or an older TaskMint's snapshot without it).
+     */
+    week: { money: string; time: string; goalPercent: number | null };
   };
   /** The live timer; null when nothing runs or waits paused. */
   timer: {
@@ -356,6 +360,8 @@ export interface WidgetWeek {
   measure: 'money' | 'time';
   /** Where the daily goal's line is (0–10000 of the chart's height), or null for none. */
   goalLevel: number | null;
+  /** This week's progress toward the weekly goal in whole percents, or null for none (as today.week.goalPercent). */
+  goalPercent: number | null;
   days: {
     /** "S" */
     letter: string;
