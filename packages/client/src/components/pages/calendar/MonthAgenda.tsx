@@ -12,10 +12,19 @@ import { ExpandMore as ExpandMoreIcon } from '@mui/icons-material';
 import { formatDurationCompact } from '../../../utils/formatters';
 import { parseDateStringLocal } from '../../../utils/dateHelpers';
 import { formattingLocale } from '../../../utils/locale';
-import { CalendarDay, CalendarMonth, CalendarWeek, dayGoalPercent, dayHasActivity, dayWorked } from './calendarMonth';
+import {
+  CalendarDay,
+  CalendarMonth,
+  CalendarWeek,
+  dayGoalPercent,
+  dayHasActivity,
+  dayWorked,
+  weekGoalPercent,
+} from './calendarMonth';
 import { describeDay, describeWeek, earnedText, weekTitle } from './calendarText';
 import { DayBadges } from './DayBadges';
 import { DayDetails } from './DayDetails';
+import { GoalBar } from './GoalBar';
 import { focusColor } from '../../../theme/components';
 import { brandText } from '../../../theme/palettes';
 
@@ -142,6 +151,7 @@ function AgendaWeek({
   onToggleDay: (date: string) => void;
 }) {
   const worked = week.earnedCents > 0 || week.timeMs > 0;
+  const goalPercent = weekGoalPercent(week);
   const days = week.days.filter(day => dayHasActivity(day) || day.isToday);
   return (
     <Box role="listitem" aria-label={describeWeek(week)}>
@@ -169,6 +179,12 @@ function AgendaWeek({
           </Box>
         )}
       </Box>
+      {/* Toward the weekly goal, under the week's totals */}
+      {goalPercent !== null && (
+        <Box sx={{ px: 0.5, mb: 1 }}>
+          <GoalBar percent={goalPercent} height={4} />
+        </Box>
+      )}
       <Paper variant="outlined">
         {days.length === 0 ? (
           <Typography variant="body2" color="text.secondary" sx={{ px: 2, py: 1.5 }}>

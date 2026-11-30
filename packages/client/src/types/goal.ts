@@ -1,8 +1,9 @@
 /**
- * Daily Goals Related Types
+ * Goal Related Types
  *
- * This file contains all types related to daily earnings goal functionality,
- * including goal definitions, achievements, and related operations.
+ * The earnings goals, daily and weekly, and their per-period records. The
+ * weekly goal has the daily goal's shape: its dates are a week's first day
+ * (its Sunday) where the daily goal's are a day.
  */
 
 import { z } from 'zod';
@@ -11,15 +12,15 @@ export interface DailyGoal {
   targetAmount: number;
   currency: string; // e.g., "USD"
   isEnabled: boolean;
-  lastNotifiedPercent: number; // Tracks 0, 50, 75, 100, or >100 to prevent re-notifications for the same tier on the same day
-  lastNotificationDate: string; // YYYY-MM-DD, to reset lastNotifiedPercent daily
+  lastNotifiedPercent: number; // Tracks 0, 50, 75, 100, or >100 to prevent re-notifications for the same tier in the same period
+  lastNotificationDate: string; // YYYY-MM-DD, the period's first day, to reset lastNotifiedPercent each period
   createdAt: string; // ISO date
   updatedAt: string; // ISO date
 }
 
 export interface DailyGoalAchievement {
   id: string; // Unique ID for the achievement record
-  date: string; // YYYY-MM-DD
+  date: string; // YYYY-MM-DD, the period's first day (a week's Sunday)
   goalAmount: number;
   earnedAmount: number;
   currency: string;
@@ -28,6 +29,11 @@ export interface DailyGoalAchievement {
   difference: number; // Positive if exceeded/hit, negative if missed
   recordedAt: string; // ISO date
 }
+
+/** The weekly goal: the daily goal's shape, its dates a week's Sunday. */
+export type WeeklyGoal = DailyGoal;
+/** A week's record: its date is the week's Sunday. */
+export type WeeklyGoalAchievement = DailyGoalAchievement;
 
 // Zod validation schemas
 export const DailyGoalSchema = z.object({

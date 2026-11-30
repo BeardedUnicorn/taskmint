@@ -4,10 +4,10 @@
 //! version wins (it is pushed afterwards, so it is also the last write).
 //!
 //! - A list of items keyed by `id` (a session's timers, the tasks, notes,
-//!   templates and withdrawals) merges item by item, and the goal history
-//!   by `date`: what either side added is kept, what either side removed
+//!   templates and withdrawals) merges item by item, and the goal histories
+//!   (daily and weekly) by `date`: what either side added is kept, what either side removed
 //!   goes, and an item changed on both sides keeps this device's version.
-//! - An object (a session, the daily goal, the account settings) merges
+//! - An object (a session, a goal, the account settings) merges
 //!   field by field the same way, one level deep: two changes to one field
 //!   keep this device's.
 //! - Without a baseline (the first sync on a device that already had data),
@@ -16,11 +16,12 @@
 
 use serde_json::{Map, Value};
 
-/// What a list's items are keyed by: the goal history by day (a day's entry
-/// is replaced under a new id), everything else by id.
+/// What a list's items are keyed by: the goal histories by day (a day's or
+/// a week's entry is replaced under a new id; a week's date is its Sunday),
+/// everything else by id.
 pub fn item_key(record_key: &str) -> &'static str {
     match record_key {
-        "dailyGoalAchievements" => "date",
+        "dailyGoalAchievements" | "weeklyGoalAchievements" => "date",
         _ => "id",
     }
 }
@@ -247,6 +248,7 @@ mod tests {
     #[test]
     fn the_goal_history_is_keyed_by_day() {
         assert_eq!(item_key("dailyGoalAchievements"), "date");
+        assert_eq!(item_key("weeklyGoalAchievements"), "date");
         assert_eq!(item_key("predefinedTasks"), "id");
         let base = json!([{ "date": "2026-11-01", "id": "x" }]);
         let local = json!([{ "date": "2026-11-01", "id": "y" }]);

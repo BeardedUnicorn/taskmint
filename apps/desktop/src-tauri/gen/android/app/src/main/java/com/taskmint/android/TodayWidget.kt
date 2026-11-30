@@ -117,6 +117,13 @@ object TodayViews : WidgetKind {
     views.setTextViewText(R.id.week_money, week.getString("money"))
     views.setContentDescription(R.id.week_money, Widgets.spoken(context, week.getString("money")))
     views.setTextViewText(R.id.week_time, week.getString("time"))
+    // Toward the weekly goal, under the week's figures: none without one (or from an older TaskMint)
+    val weekGoal = week.whole("goalPercent")
+    views.setViewVisibility(R.id.week_goal, visible(weekGoal != null))
+    views.setTextViewText(
+      R.id.week_goal,
+      if (weekGoal == null) "" else context.getString(R.string.widget_week_goal_percent, weekGoal)
+    )
 
     val action =
       when {

@@ -17,6 +17,7 @@ describe('widgetSnapshot', () => {
     const snapshot = widgetSnapshot({
       payout,
       goal: { enabled: true, percent: 45.5 },
+      weeklyGoal: { enabled: true, percent: 9.1 },
       sessions: [working(false)],
       tasks: TASKS,
       withdrawals: [],
@@ -26,10 +27,11 @@ describe('widgetSnapshot', () => {
     expect(snapshot).toMatchObject({
       version: 2,
       day: TODAY,
-      today: { money: '~$46', goalPercent: 46, week: { money: '~$46', time: '2h 13m' } },
+      today: { money: '~$46', goalPercent: 46, week: { money: '~$46', time: '2h 13m', goalPercent: 9 } },
       timer: { task: 'Writing' },
       payouts: null,
-      week: { totals: '~$46 · 2h 13m', goalLevel: 9100 },
+      // The weekly goal's percent in both, so each widget redraws on its own part
+      week: { totals: '~$46 · 2h 13m', goalLevel: 9100, goalPercent: 9 },
     });
     // The agenda reaches back three weeks, to Oct 18's
     expect(snapshot.agenda.rows[0]).toMatchObject({ kind: 'week', date: '2026-10-18' });

@@ -21,6 +21,9 @@ pub enum NotificationKind {
     WithdrawalReady,
     /// Settings' "Send test notification": always shown.
     Test,
+    /// The weekly goal's milestones (after Test, so every other kind keeps
+    /// its place: hosts number notifications by it).
+    WeeklyGoalMilestone,
 }
 
 /// The user's choices (camelCase; missing fields keep their defaults, unknown
@@ -33,6 +36,7 @@ pub struct NotificationPrefs {
     pub desktop_enabled: bool,
     pub sound: bool,
     pub goal_milestones: bool,
+    pub weekly_goal_milestones: bool,
     pub long_run_reminder: bool,
     pub idle_pause: bool,
     pub work_log_capture: bool,
@@ -48,6 +52,7 @@ impl Default for NotificationPrefs {
             desktop_enabled: true,
             sound: false,
             goal_milestones: true,
+            weekly_goal_milestones: true,
             long_run_reminder: true,
             idle_pause: true,
             work_log_capture: true,
@@ -73,6 +78,7 @@ impl NotificationPrefs {
             | NotificationKind::WithdrawalReady
             | NotificationKind::Test => true,
             NotificationKind::GoalMilestone => self.goal_milestones,
+            NotificationKind::WeeklyGoalMilestone => self.weekly_goal_milestones,
             NotificationKind::LongRun => self.long_run_reminder,
             NotificationKind::IdlePause => self.idle_pause,
             NotificationKind::WorkLogCapture => self.work_log_capture,
@@ -109,6 +115,22 @@ mod tests {
     }
 
     #[test]
+    fn the_daily_and_weekly_goals_have_their_own_switches() {
+        let no_weekly = NotificationPrefs {
+            weekly_goal_milestones: false,
+            ..NotificationPrefs::default()
+        };
+        assert!(!no_weekly.allows(NotificationKind::WeeklyGoalMilestone));
+        assert!(no_weekly.allows(NotificationKind::GoalMilestone));
+        let no_daily = NotificationPrefs {
+            goal_milestones: false,
+            ..NotificationPrefs::default()
+        };
+        assert!(!no_daily.allows(NotificationKind::GoalMilestone));
+        assert!(no_daily.allows(NotificationKind::WeeklyGoalMilestone));
+    }
+
+    #[test]
     fn the_master_switch_silences_everything_but_the_test() {
         let prefs = NotificationPrefs {
             desktop_enabled: false,
@@ -126,6 +148,8 @@ mod tests {
         assert!(prefs.sound);
         assert!(prefs.desktop_enabled);
         assert!(!prefs.backup_success);
+        // An app from before the weekly goal doesn't send its switch
+        assert!(prefs.weekly_goal_milestones);
     }
 
     #[test]
@@ -135,6 +159,10 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&NotificationKind::IdlePause).unwrap(),
             r#""idlePause""#
+        );
+        assert_eq!(
+            serde_json::to_string(&NotificationKind::WeeklyGoalMilestone).unwrap(),
+            r#""weeklyGoalMilestone""#
         );
     }
 
@@ -156,6 +184,7 @@ mod tests {
             NotificationKind::Error,
             NotificationKind::WithdrawalReady,
             NotificationKind::Test,
+            NotificationKind::WeeklyGoalMilestone,
         ] {
             assert!(prefs.allows(kind), "{:?}", kind);
         }

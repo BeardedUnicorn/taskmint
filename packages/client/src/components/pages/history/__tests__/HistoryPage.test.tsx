@@ -24,8 +24,13 @@ const mockGoals: { achievements: DailyGoalAchievement[]; currentGoal: DailyGoal 
   achievements: [],
   currentGoal: null,
 };
-vi.mock('../../../../hooks/useDailyGoals', () => ({
+const mockWeeklyGoals: { achievements: DailyGoalAchievement[]; currentGoal: DailyGoal | null } = {
+  achievements: [],
+  currentGoal: null,
+};
+vi.mock('../../../../hooks/useGoals', () => ({
   useDailyGoals: () => mockGoals,
+  useWeeklyGoals: () => mockWeeklyGoals,
 }));
 
 // Charts are lazy-loaded and irrelevant here
@@ -452,6 +457,28 @@ describe('HistoryPage actions', () => {
       expect(screen.getByText('Daily goal')).toBeInTheDocument();
     } finally {
       mockGoals.achievements = [];
+    }
+  });
+
+  it('shows how each week in the range did against the weekly goal', () => {
+    mockWeeklyGoals.currentGoal = {
+      targetAmount: 500,
+      currency: 'USD',
+      isEnabled: true,
+      lastNotifiedPercent: 0,
+      lastNotificationDate: '',
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+    };
+    try {
+      renderPage(makeEntries());
+      expect(screen.getByRole('heading', { name: 'Weekly goal' })).toBeInTheDocument();
+      expect(screen.getByText('How each week in the range did against its goal')).toBeInTheDocument();
+      expect(screen.getAllByText(/^Week of /).length).toBeGreaterThan(0);
+      // No daily goal, no daily table
+      expect(screen.queryByRole('heading', { name: 'Daily goal' })).not.toBeInTheDocument();
+    } finally {
+      mockWeeklyGoals.currentGoal = null;
     }
   });
 

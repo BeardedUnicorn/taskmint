@@ -40,6 +40,9 @@ describe('weekWidget', () => {
     // Without a goal, the tallest day is the top
     const noGoal = weekWidget(week, TODAY, null);
     expect(noGoal.goalLevel).toBeNull();
+    // Nor the weekly goal's percent, unless it's given
+    expect(noGoal.goalPercent).toBeNull();
+    expect(weekWidget(week, TODAY, null, 42).goalPercent).toBe(42);
     expect(noGoal.days[1].level).toBe(9100);
   });
 

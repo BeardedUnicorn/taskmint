@@ -40,7 +40,7 @@ import { getEntryElapsedMs } from '../../../utils/timerHelpers';
 import { findTaskFor } from '../../../utils/earnings';
 import { DateRangePreset } from '../../../utils/dateRanges';
 import { buildGoalHistory } from '../../../utils/goalHistory';
-import { useDailyGoals } from '../../../hooks/useDailyGoals';
+import { useDailyGoals, useWeeklyGoals } from '../../../hooks/useGoals';
 import { GoalAchievementsTable } from '../../ui/tables/GoalAchievementsTable';
 import { HistorySummary } from './HistorySummary';
 import { HistoryCharts } from './HistoryCharts';
@@ -161,20 +161,37 @@ export function HistoryPage({
   // Finished entries (a running timer has no end yet): the summary, charts and CSV
   const finishedEntries = useMemo(() => exportableEntries(filteredEntries), [filteredEntries]);
 
-  // The goal's day results over the range (all tasks): each day's saved
-  // target, earnings recomputed from tracked time so edits and imports count.
+  // The goals' results over the range (all tasks), day by day and week by
+  // week: each period's saved target, earnings recomputed from tracked time
+  // so edits and imports count.
   const { achievements, currentGoal } = useDailyGoals();
+  const weeklyGoals = useWeeklyGoals();
+  const rangeStart = filters.startDate ? filters.startDate.format('YYYY-MM-DD') : '0000-01-01';
+  const rangeEnd = filters.endDate ? filters.endDate.format('YYYY-MM-DD') : '9999-12-31';
   const goalHistory = useMemo(
     () =>
       buildGoalHistory({
-        startDate: filters.startDate ? filters.startDate.format('YYYY-MM-DD') : '0000-01-01',
-        endDate: filters.endDate ? filters.endDate.format('YYYY-MM-DD') : '9999-12-31',
+        startDate: rangeStart,
+        endDate: rangeEnd,
         timeEntries,
         tasks,
         records: achievements,
         currentGoal,
       }),
-    [filters.startDate, filters.endDate, timeEntries, tasks, achievements, currentGoal]
+    [rangeStart, rangeEnd, timeEntries, tasks, achievements, currentGoal]
+  );
+  const weeklyGoalHistory = useMemo(
+    () =>
+      buildGoalHistory({
+        period: 'week',
+        startDate: rangeStart,
+        endDate: rangeEnd,
+        timeEntries,
+        tasks,
+        records: weeklyGoals.achievements,
+        currentGoal: weeklyGoals.currentGoal,
+      }),
+    [rangeStart, rangeEnd, timeEntries, tasks, weeklyGoals.achievements, weeklyGoals.currentGoal]
   );
   const handleExport = () =>
     exportCsv(
@@ -307,6 +324,19 @@ export function HistoryPage({
             How each day in the range did against its goal
           </Typography>
           <GoalAchievementsTable achievements={goalHistory} />
+        </Paper>
+      )}
+
+      {/* Weekly goal results over the range */}
+      {(weeklyGoals.currentGoal?.isEnabled || weeklyGoalHistory.length > 0) && (
+        <Paper sx={{ p: 3, mt: 3, [PHONE]: { p: 2 } }}>
+          <Typography variant="h6" gutterBottom sx={{ fontWeight: 600 }}>
+            Weekly goal
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+            How each week in the range did against its goal
+          </Typography>
+          <GoalAchievementsTable achievements={weeklyGoalHistory} period="week" />
         </Paper>
       )}
 

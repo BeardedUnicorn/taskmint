@@ -67,8 +67,11 @@ object TimerButtons {
   /** Starts the task whose id follows (contract::launch START_TASK). */
   fun start(taskId: String) = "start-task:$taskId"
 
-  /** The reminders set for a running timer (contract.rs): the long run's, and the goal's four milestones. */
-  private val RUNNING_REMINDERS = listOf(4110, 4130, 4131, 4132, 4133)
+  /**
+   * The reminders set for a running timer (contract.rs): the long run's, the
+   * daily goal's four milestones (4130–4133) and the weekly goal's (4134–4137).
+   */
+  private val RUNNING_REMINDERS = listOf(4110) + (4130..4137)
 
   /** What a button does when pressed: `action`, here, without opening TaskMint. */
   fun pending(context: Context, action: String): PendingIntent =

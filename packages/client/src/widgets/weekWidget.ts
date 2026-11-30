@@ -1,9 +1,9 @@
 /**
  * The This week chart's part of the snapshot: a bar a day, Sunday to
  * Saturday, of each day's money (or its time, for a week with no money: no
- * rates), today's goal as a line across, and the week's totals. Bar heights
- * are in whole percents of the chart, so they change at most about once a
- * minute while a timer runs.
+ * rates), today's goal as a line across, the week's totals and its progress
+ * toward the weekly goal. Bar heights are in whole percents of the chart, so
+ * they change at most about once a minute while a timer runs.
  */
 
 import type { WidgetWeek } from '../backend/types';
@@ -18,8 +18,13 @@ import { widgetMoney } from './widgetText';
 /** A level of the chart's height: a whole percent, as Android's drawable levels (0–10000) take it. */
 const level = (value: number, scale: number) => (scale > 0 ? Math.round((value / scale) * 100) * 100 : 0);
 
-/** `goal` is today's goal in dollars, or null. */
-export function weekWidget(week: CalendarWeek, today: string, goal: number | null): WidgetWeek {
+/** `goal` is today's goal in dollars, or null; `weeklyGoalPercent` the week's progress toward the weekly goal, or null. */
+export function weekWidget(
+  week: CalendarWeek,
+  today: string,
+  goal: number | null,
+  weeklyGoalPercent: number | null = null
+): WidgetWeek {
   const measure = week.earnedCents > 0 || week.timeMs === 0 ? 'money' : 'time';
   const value = (day: CalendarWeek['days'][number]) => (measure === 'money' ? day.earnedCents : day.timeMs);
   const goalCents = measure === 'money' && goal ? goal * 100 : null;
@@ -32,6 +37,7 @@ export function weekWidget(week: CalendarWeek, today: string, goal: number | nul
     totals: week.earnedCents > 0 ? `${widgetMoney(week.earnedCents, week.estimatedCents > 0)} · ${time}` : time,
     measure,
     goalLevel: goalCents === null ? null : level(goalCents, scale),
+    goalPercent: weeklyGoalPercent,
     days: week.days.map(day => {
       let amount = '';
       if (value(day) > 0) {

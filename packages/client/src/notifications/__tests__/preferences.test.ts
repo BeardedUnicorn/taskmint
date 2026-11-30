@@ -1,11 +1,21 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
+import type { NotificationPrefs } from '@taskmint/contracts';
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   NOTIFICATION_PREFERENCES_KEY,
+  type NotificationPreferences,
   parseNotificationPreferences,
   useNotificationPreferences,
 } from '../preferences';
+
+/**
+ * Every switch the backend reads (its NotificationPrefs, generated from the
+ * Rust) is one the app keeps under the same name: a misspelt one would
+ * quietly keep the backend's default. Checked by the compiler.
+ */
+type Unsent = Exclude<keyof NotificationPrefs, keyof NotificationPreferences>;
+const everySwitchIsSent: [Unsent] extends [never] ? true : Unsent = true;
 
 describe('notification preferences', () => {
   beforeEach(() => {
@@ -16,10 +26,13 @@ describe('notification preferences', () => {
     expect(DEFAULT_NOTIFICATION_PREFERENCES).toMatchObject({
       desktopEnabled: true,
       sound: false,
+      goalMilestones: true,
+      weeklyGoalMilestones: true,
       backupSuccess: false,
       dailySummary: true,
       dailySummaryTime: '18:00',
     });
+    expect(everySwitchIsSent).toBe(true);
   });
 
   it('keeps the valid fields when one is bad', () => {

@@ -4,14 +4,19 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { DAILY_SUMMARY_ID, GOAL_MILESTONE_ID, LONG_RUN_REMINDER_ID } from '@taskmint/contracts';
+import {
+  DAILY_SUMMARY_ID,
+  GOAL_MILESTONE_ID,
+  LONG_RUN_REMINDER_ID,
+  WEEKLY_GOAL_MILESTONE_ID,
+} from '@taskmint/contracts';
 import {
   createMockTask,
   createMockTaskSession,
   createMockTimerInstance,
 } from '../../__tests__/setup/session-test-utils';
 import type { DailyGoal } from '../../types/goal';
-import { dailySummaryAlarm, goalMilestoneAlarms, longRunAlarm } from '../phoneReminders';
+import { dailySummaryAlarm, goalAlarmOf, goalMilestoneAlarms, longRunAlarm } from '../phoneReminders';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -82,7 +87,19 @@ describe('dailySummaryAlarm', () => {
       // 1 PM to 6 PM, less the 10 minutes paused
       title: 'Today: 4h 50m tracked',
     });
-    expect(alarm!.body).toBe('$96.67 earned across 1 task · 97% of your $100.00 goal · a timer is still running');
+    expect(alarm!.body).toBe('$96.67 earned across 1 task · 97% of your $100.00 daily goal · a timer is still running');
+    // With the weekly goal too, the week so far
+    const weekly = dailySummaryAlarm({
+      sessions: working(),
+      tasks,
+      goal: goal(),
+      weeklyGoal: goal({ targetAmount: 500 }),
+      time: '18:00',
+      nowMs: NOW,
+    });
+    expect(weekly!.body).toBe(
+      '$96.67 earned across 1 task · 97% of your $100.00 daily goal · 19% of your $500.00 weekly goal · a timer is still running'
+    );
   });
 
   it('has none once its time has passed, or with nothing tracked', () => {
@@ -146,6 +163,48 @@ describe('goalMilestoneAlarms', () => {
       nowMs: lateStart + 20 * MINUTE,
     });
     expect(night.map(alarm => alarm?.id ?? null)).toEqual([null, null, null, null]);
+  });
+
+  it("sets the weekly goal's through to the end of the week, as the weekly goal's", () => {
+    const weekly = goal({ targetAmount: 500, lastNotificationDate: '2026-11-08' });
+    const alarms = goalMilestoneAlarms({ period: 'week', sessions: working(), tasks, goal: weekly, nowMs: NOW });
+    const saturday = (hours: number, minutes: number) => new Date(2026, 10, 14, hours, minutes).getTime();
+    expect(alarms.map(alarm => alarm && [alarm.id, alarm.atMs])).toEqual([
+      [WEEKLY_GOAL_MILESTONE_ID, saturday(1, 40)],
+      [WEEKLY_GOAL_MILESTONE_ID + 1, saturday(7, 55)],
+      [WEEKLY_GOAL_MILESTONE_ID + 2, saturday(14, 10)],
+      [WEEKLY_GOAL_MILESTONE_ID + 3, saturday(20, 25)],
+    ]);
+    expect(alarms[0]).toMatchObject({ kind: 'weeklyGoalMilestone', title: 'Halfway to your weekly goal!' });
+    expect(alarms[3]!.body).toContain('exceeded your weekly target by $125.00');
+
+    // Announced this week already; and from Saturday night, Sunday is a new week
+    expect(
+      goalMilestoneAlarms({
+        period: 'week',
+        sessions: working(),
+        tasks,
+        goal: { ...weekly, lastNotifiedPercent: 125 },
+        nowMs: NOW,
+      })
+    ).toEqual([null, null, null, null]);
+    const lateStart = new Date(2026, 10, 14, 22, 0).getTime();
+    const night = goalMilestoneAlarms({
+      period: 'week',
+      sessions: working({ startMs: lateStart }),
+      tasks,
+      goal: weekly,
+      nowMs: lateStart + 20 * MINUTE,
+    });
+    expect(night).toEqual([null, null, null, null]);
+  });
+
+  it('says which goal and milestone an alarm is for', () => {
+    expect(goalAlarmOf(GOAL_MILESTONE_ID)).toEqual({ period: 'day', tier: 50 });
+    expect(goalAlarmOf(GOAL_MILESTONE_ID + 3)).toEqual({ period: 'day', tier: 125 });
+    expect(goalAlarmOf(WEEKLY_GOAL_MILESTONE_ID + 1)).toEqual({ period: 'week', tier: 75 });
+    expect(goalAlarmOf(WEEKLY_GOAL_MILESTONE_ID + 4)).toBeNull();
+    expect(goalAlarmOf(LONG_RUN_REMINDER_ID)).toBeNull();
   });
 
   it("counts yesterday's announced milestones as none", () => {

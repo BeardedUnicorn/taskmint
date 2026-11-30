@@ -1,4 +1,4 @@
-export { DailyGoalSettings } from './DailyGoalSettings';
+export { GoalSettings } from './GoalSettings';
 export { BackupSettingsSection } from './BackupSettingsSection';
 export { DataManagementSection } from './DataManagementSection';
 export { PrivacySettingsSection } from './PrivacySettingsSection';

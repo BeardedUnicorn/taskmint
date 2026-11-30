@@ -26,7 +26,7 @@ import { PageContainer, PageHeader } from '../../layout/PageLayout';
 import { EmptyState } from '../../ui/display/EmptyState';
 import { usePayoutData } from '../../../hooks/usePayoutData';
 import { useWithdrawals } from '../../../hooks/useWithdrawals';
-import { useDailyGoals } from '../../../hooks/useDailyGoals';
+import { useDailyGoals, useWeeklyGoals } from '../../../hooks/useGoals';
 import { formatCents } from '../../../utils/payoutCalculator';
 import { formatDurationCompact } from '../../../utils/formatters';
 import { formatMonthYear } from '../../../utils/locale';
@@ -89,6 +89,7 @@ const CalendarPage = () => {
   const { cells, events, plan, nowMs, today, isLoading, isEmpty } = usePayoutData();
   const { withdrawals } = useWithdrawals();
   const { currentGoal, achievements } = useDailyGoals();
+  const weeklyGoals = useWeeklyGoals();
   const compact = useCompactLayout();
   const titleId = useId();
 
@@ -98,10 +99,14 @@ const CalendarPage = () => {
   const [openDay, setOpenDay] = useState<string | null>(null);
 
   const goalFor = useMemo(() => goalForDay(achievements, currentGoal), [achievements, currentGoal]);
+  const weekGoalFor = useMemo(
+    () => goalForDay(weeklyGoals.achievements, weeklyGoals.currentGoal),
+    [weeklyGoals.achievements, weeklyGoals.currentGoal]
+  );
 
   const view = useMemo(
-    () => buildCalendarMonth(month, { cells, events, withdrawals, plan, nowMs, goalFor }),
-    [month, cells, events, withdrawals, plan, nowMs, goalFor]
+    () => buildCalendarMonth(month, { cells, events, withdrawals, plan, nowMs, goalFor, weekGoalFor }),
+    [month, cells, events, withdrawals, plan, nowMs, goalFor, weekGoalFor]
   );
   const { summary } = view;
 

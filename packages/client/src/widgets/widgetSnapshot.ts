@@ -9,19 +9,21 @@ import dayjs from 'dayjs';
 import type { WidgetSnapshot } from '../backend/types';
 import { buildCalendarWeeks } from '../components/pages/calendar/calendarMonth';
 import { thisWeek } from '../components/pages/home/homeTotals';
-import type { DailyGoalProgressData } from '../hooks/useDailyGoalProgressMonitor';
+import type { GoalProgressData } from '../hooks/useGoalProgressMonitor';
 import type { PayoutData } from '../hooks/usePayoutData';
 import type { Task } from '../types/task';
 import type { TaskSession } from '../types/timer';
 import type { Withdrawal } from '../types/withdrawal';
 import { AGENDA_WEEKS_AHEAD, AGENDA_WEEKS_BACK, agendaWidget } from './agendaWidget';
 import { payoutsWidget } from './payoutsWidget';
-import { todayWidget } from './todayWidget';
+import { goalPercentOf, todayWidget } from './todayWidget';
 import { weekWidget } from './weekWidget';
 
 export interface WidgetInputs {
   payout: Pick<PayoutData, 'cells' | 'events' | 'schedule' | 'plan' | 'today' | 'nowMs'>;
-  goal: Pick<DailyGoalProgressData, 'enabled' | 'percent'>;
+  goal: Pick<GoalProgressData, 'enabled' | 'percent'>;
+  /** This week's progress toward the weekly goal. */
+  weeklyGoal: Pick<GoalProgressData, 'enabled' | 'percent'>;
   sessions: TaskSession[];
   /** For the running timer's rate. */
   tasks: Task[];
@@ -34,6 +36,7 @@ export interface WidgetInputs {
 export function widgetSnapshot({
   payout,
   goal,
+  weeklyGoal,
   sessions,
   tasks,
   withdrawals,
@@ -54,9 +57,9 @@ export function widgetSnapshot({
   return {
     version: 2,
     day: today,
-    ...todayWidget(payout, goal, sessions, week, tasks),
+    ...todayWidget(payout, goal, sessions, week, tasks, weeklyGoal),
     payouts: payoutsWidget(payout),
     agenda: agendaWidget(weeks, AGENDA_WEEKS_BACK, payout),
-    week: weekWidget(week, today, goalFor(today)),
+    week: weekWidget(week, today, goalFor(today), goalPercentOf(weeklyGoal)),
   };
 }

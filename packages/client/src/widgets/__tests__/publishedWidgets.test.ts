@@ -12,6 +12,7 @@ const snapshot = (paused = false, cents = 4_550) =>
   widgetSnapshot({
     payout: createMockPayoutData({ nowMs: NOW, cells: [cell({ estimatedCents: cents, trackedMs: 133 * MINUTE })] }),
     goal: { enabled: true, percent: 45.5 },
+    weeklyGoal: { enabled: false, percent: 0 },
     sessions: [working(paused)],
     tasks: TASKS,
     withdrawals: [],

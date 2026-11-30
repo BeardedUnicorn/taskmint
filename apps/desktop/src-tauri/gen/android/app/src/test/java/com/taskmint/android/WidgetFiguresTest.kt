@@ -463,7 +463,9 @@ class WidgetFiguresTest {
       """
       { "version": 2, "updatedAtMs": 1, "day": "$day", "timer": null, "start": $start,
         "today": { "money": "$40", "time": "2h 0m", "countingFromMs": null, "timeMs": ${2 * hour},
-                   "earning": null, "moneyCents": 4000, "goalPercent": 50 } }
+                   "earning": null, "moneyCents": 4000, "goalPercent": 50,
+                   "week": { "money": "$300", "time": "15h 0m", "goalPercent": 40 } },
+        "week": { "goalPercent": 40 } }
       """
     )
 
@@ -496,6 +498,15 @@ class WidgetFiguresTest {
     assertEquals(noon + minute, WidgetFigures.nextDollarAt(after, noon, day))
     // What the page alone works out stays
     assertEquals(50, today.getInt("goalPercent"))
+    assertEquals(40, today.getJSONObject("week").whole("goalPercent"))
+    assertEquals(40, after.getJSONObject("week").whole("goalPercent"))
+  }
+
+  @Test
+  fun a_snapshot_without_the_weekly_goal_reads_as_none() {
+    // No weekly goal, and an older TaskMint's figures (no field at all)
+    assertNull(json("""{ "money": "$300", "time": "15h 0m", "goalPercent": null }""").whole("goalPercent"))
+    assertNull(json("""{ "money": "$300", "time": "15h 0m" }""").whole("goalPercent"))
   }
 
   @Test

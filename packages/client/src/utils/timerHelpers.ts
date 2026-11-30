@@ -74,7 +74,15 @@ export function getInstanceDateString(instance: TimerInstance, fallbackDate?: st
 
 /** A session's timers that belong to one local calendar date. */
 export function getTimersOnDate(session: TaskSession, dateStr: string): TimerInstance[] {
-  return session.timerInstances.filter(instance => getInstanceDateString(instance, session.date) === dateStr);
+  return getTimersBetween(session, dateStr, dateStr);
+}
+
+/** A session's timers that belong to the local dates `from` to `to` (YYYY-MM-DD, inclusive). */
+export function getTimersBetween(session: TaskSession, from: string, to: string): TimerInstance[] {
+  return session.timerInstances.filter(instance => {
+    const date = getInstanceDateString(instance, session.date);
+    return date >= from && date <= to;
+  });
 }
 
 /** The task a session's timer belongs to: its own, else the session's. */

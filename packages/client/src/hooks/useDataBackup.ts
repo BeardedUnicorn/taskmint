@@ -77,6 +77,13 @@ const RECORD_SECTIONS: ReadonlyArray<{
     label: 'goal history',
     schema: z.array(DailyGoalAchievementSchema),
   },
+  { section: 'weeklyGoal', key: STORAGE_KEYS.WEEKLY_GOAL, label: 'weekly goal', schema: DailyGoalSchema.nullable() },
+  {
+    section: 'weeklyGoalAchievements',
+    key: STORAGE_KEYS.WEEKLY_GOAL_ACHIEVEMENTS,
+    label: 'weekly goal history',
+    schema: z.array(DailyGoalAchievementSchema),
+  },
   { section: 'withdrawals', key: STORAGE_KEYS.WITHDRAWALS, label: 'withdrawals', schema: WithdrawalListSchema },
   {
     section: 'accountSettings',
@@ -154,6 +161,16 @@ async function mergeRecords(data: BackupData): Promise<void> {
     data.goalAchievements,
     () => storageService.getGoalAchievements(),
     items => storageService.setGoalAchievements(items),
+    achievement => achievement.date
+  );
+  if (data.weeklyGoal) {
+    await storageService.setWeeklyGoal(data.weeklyGoal);
+  }
+  // One per week (by its Sunday)
+  await mergeList(
+    data.weeklyGoalAchievements,
+    () => storageService.getWeeklyGoalAchievements(),
+    items => storageService.setWeeklyGoalAchievements(items),
     achievement => achievement.date
   );
   await mergeList(
@@ -240,6 +257,8 @@ export const useDataBackup = ({
         taskNotes,
         dailyGoal,
         goalAchievements,
+        weeklyGoal,
+        weeklyGoalAchievements,
         withdrawals,
         accountSettings,
         sessions,
@@ -250,6 +269,8 @@ export const useDataBackup = ({
         storageService.getTaskNotes(),
         storageService.getDailyGoal(),
         storageService.getGoalAchievements(),
+        storageService.getWeeklyGoal(),
+        storageService.getWeeklyGoalAchievements(),
         storageService.getWithdrawals(),
         storageService.getAccountSettings(),
         // Tracked time and the work-log ledger live in the backend. A failed
@@ -268,6 +289,8 @@ export const useDataBackup = ({
           taskNotes,
           dailyGoal,
           goalAchievements,
+          weeklyGoal,
+          weeklyGoalAchievements,
           withdrawals,
           accountSettings: accountSettings ?? DEFAULT_ACCOUNT_SETTINGS,
           // This device's own settings, for an exact restore

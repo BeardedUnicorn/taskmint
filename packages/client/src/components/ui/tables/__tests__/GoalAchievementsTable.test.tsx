@@ -8,6 +8,7 @@ import { describe, it, expect } from 'vitest';
 import { GoalAchievementsTable } from '../GoalAchievementsTable';
 import { DailyGoalAchievement } from '../../../../types/goal';
 import { formatDateString } from '../../../../utils/dateHelpers';
+import { currentPeriodStart } from '../../../../utils/goalPeriods';
 
 const day = (date: string, status: DailyGoalAchievement['status'], difference: number): DailyGoalAchievement => ({
   id: `${date}-${status}`,
@@ -55,5 +56,28 @@ describe('GoalAchievementsTable', () => {
 
     expect(screen.getByText('In Progress')).toBeInTheDocument();
     expect(screen.getByText('$30.00 remaining')).toBeInTheDocument();
+  });
+
+  it('shows the weekly goal week by week, this week still in progress', () => {
+    const thisWeek = currentPeriodStart('week', Date.now());
+    render(
+      <GoalAchievementsTable
+        achievements={[day('2026-01-04', 'missed', -40), day(thisWeek, 'missed', -30)]}
+        period="week"
+      />
+    );
+
+    const [current, past] = screen.getAllByRole('row').slice(1);
+    expect(within(current).getByText('In Progress')).toBeInTheDocument();
+    expect(within(past).getByText('Week of Jan 4')).toBeInTheDocument();
+    expect(within(past).getByText('Jan 4 – Jan 10')).toBeInTheDocument();
+    expect(within(past).getByText('Missed')).toBeInTheDocument();
+  });
+
+  it('asks for the weekly goal when it has no weeks', () => {
+    render(<GoalAchievementsTable achievements={[]} period="week" />);
+    expect(
+      screen.getByText('Set up a weekly earnings goal and start tracking to see your progress here.')
+    ).toBeInTheDocument();
   });
 });

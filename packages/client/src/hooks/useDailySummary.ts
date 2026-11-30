@@ -1,6 +1,7 @@
 /**
  * The end-of-day summary: once a day, at the time set in Settings →
- * Notifications, a reminder of the time tracked and earned today. It goes to
+ * Notifications, a reminder of the time tracked and earned today, and where
+ * the day and the week stand against the goals. It goes to
  * the OS like the other reminders (a toast too while you're looking at the
  * app).
  *
@@ -16,14 +17,15 @@ import { TaskSession } from '../types/timer';
 import { Task } from '../types/task';
 import { DailyGoal } from '../types/goal';
 import { getInstanceElapsedMs, getTimersOnDate, hasRunningTimer, instanceTaskId } from '../utils/timerHelpers';
-import { earningsOnDate } from '../utils/earnings';
+import { earningsBetween, earningsOnDate } from '../utils/earnings';
+import { periodStart } from '../utils/goalPeriods';
 import { formatDateString } from '../utils/dateHelpers';
 import { formatCurrency, formatDurationCompact } from '../utils/formatters';
 import { readLocal, writeLocal } from '../utils/localStore';
 import { getBackend } from '../backend';
 import { useNotification } from '../contexts/NotificationContext';
 import { useNotificationPreferences } from '../notifications/preferences';
-import { useDailyGoals } from './useDailyGoals';
+import { useDailyGoals, useWeeklyGoals } from './useGoals';
 
 /** The local day (YYYY-MM-DD) the summary was last sent, or skipped. */
 export const DAILY_SUMMARY_LAST_SENT_KEY = 'dailySummaryLastSent';
@@ -47,17 +49,21 @@ export interface DailySummary {
   message: string;
 }
 
-/** The summary for `date`, or null when nothing was tracked that day. */
+const goalOn = (goal: DailyGoal | null): goal is DailyGoal => goal?.isEnabled === true && goal.targetAmount > 0;
+
+/** The summary for `date`, or null when nothing was tracked that day. The weekly goal's part is the week so far. */
 export function buildDailySummary({
   sessions,
   tasks,
   goal,
+  weeklyGoal = null,
   date,
   nowMs,
 }: {
   sessions: TaskSession[];
   tasks: Task[];
   goal: DailyGoal | null;
+  weeklyGoal?: DailyGoal | null;
   date: string;
   nowMs: number;
 }): DailySummary | null {
@@ -79,9 +85,14 @@ export function buildDailySummary({
   const parts = [
     `${formatCurrency(earned, currency)} earned across ${taskIds.size} task${taskIds.size === 1 ? '' : 's'}`,
   ];
-  if (goal?.isEnabled && goal.targetAmount > 0) {
+  if (goalOn(goal)) {
     const percent = Math.round((earned / goal.targetAmount) * 100);
-    parts.push(`${percent}% of your ${formatCurrency(goal.targetAmount, currency)} goal`);
+    parts.push(`${percent}% of your ${formatCurrency(goal.targetAmount, currency)} daily goal`);
+  }
+  if (goalOn(weeklyGoal)) {
+    const week = earningsBetween(sessions, tasks, periodStart('week', date), date, nowMs);
+    const percent = Math.round((week / weeklyGoal.targetAmount) * 100);
+    parts.push(`${percent}% of your ${formatCurrency(weeklyGoal.targetAmount, currency)} weekly goal`);
   }
   if (hasRunningTimer(sessions)) parts.push('a timer is still running');
 
@@ -103,12 +114,13 @@ export function useDailySummary({
 }): void {
   const [preferences] = useNotificationPreferences();
   const { currentGoal } = useDailyGoals();
+  const { currentGoal: weeklyGoal } = useWeeklyGoals();
   const { notify } = useNotification();
 
-  const latestRef = useRef({ sessions, tasks, currentGoal });
+  const latestRef = useRef({ sessions, tasks, currentGoal, weeklyGoal });
   useEffect(() => {
-    latestRef.current = { sessions, tasks, currentGoal };
-  }, [sessions, tasks, currentGoal]);
+    latestRef.current = { sessions, tasks, currentGoal, weeklyGoal };
+  }, [sessions, tasks, currentGoal, weeklyGoal]);
 
   const { dailySummary: enabled, dailySummaryTime: time } = preferences;
 
@@ -124,8 +136,15 @@ export function useDailySummary({
       // Recorded first: a second check can't send it again
       writeLocal<string | null>(DAILY_SUMMARY_LAST_SENT_KEY, date, null);
 
-      const { sessions, tasks, currentGoal } = latestRef.current;
-      const summary = buildDailySummary({ sessions, tasks, goal: currentGoal, date, nowMs: now.getTime() });
+      const { sessions, tasks, currentGoal, weeklyGoal } = latestRef.current;
+      const summary = buildDailySummary({
+        sessions,
+        tasks,
+        goal: currentGoal,
+        weeklyGoal,
+        date,
+        nowMs: now.getTime(),
+      });
       if (!summary) return;
       notify({
         category: 'dailySummary',

@@ -40,6 +40,20 @@ describe('routeNotification', () => {
     });
   });
 
+  it("sends the weekly goal's milestones as their own kind, under their own switch", () => {
+    expect(routeNotification({ category: 'weeklyGoal', severity: 'success' }, away)).toEqual({
+      toast: false,
+      desktop: 'weeklyGoalMilestone',
+    });
+    const off = { ...away, preferences: { ...defaults, weeklyGoalMilestones: false } };
+    expect(routeNotification({ category: 'weeklyGoal', severity: 'success' }, off)).toEqual({
+      toast: false,
+      desktop: null,
+    });
+    // The daily goal's still reach the OS
+    expect(routeNotification({ category: 'goal', severity: 'success' }, off).desktop).toBe('goalMilestone');
+  });
+
   it("sends the backend's own reminders to the OS always", () => {
     expect(routeNotification({ category: 'longRun', severity: 'info' }, away).desktop).toBe('longRun');
     expect(routeNotification({ category: 'idle', severity: 'warning' }, away).desktop).toBe('idlePause');

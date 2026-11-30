@@ -475,13 +475,13 @@ describe('createTauriBackend', () => {
         earning: null,
         moneyCents: 0,
         goalPercent: null,
-        week: { money: '$0', time: '0m' },
+        week: { money: '$0', time: '0m', goalPercent: null },
       },
       timer: null,
       start: null,
       payouts: null,
       agenda: { month: 'November', monthMoney: null, rows: [], thisWeekIndex: 0 },
-      week: { totals: '$0 · 0m', measure: 'money' as const, goalLevel: null, days: [] },
+      week: { totals: '$0 · 0m', measure: 'money' as const, goalLevel: null, goalPercent: null, days: [] },
     };
     android.widgets!.update(snapshot);
     expect(bridge.updateWidgets).toHaveBeenCalledWith(JSON.stringify(snapshot));

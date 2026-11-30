@@ -7,12 +7,12 @@ import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
 import { AdapterDayjs } from '@mui/x-date-pickers/AdapterDayjs';
 import { NotificationProvider } from '../../../../contexts/NotificationContext';
 
-import { DailyGoalSettings } from '../DailyGoalSettings';
-import { useDailyGoals } from '../../../../hooks/useDailyGoals';
+import { GoalSettings } from '../GoalSettings';
+import { useGoals } from '../../../../hooks/useGoals';
 
-// Mock the useDailyGoals hook
-vi.mock('../../../../hooks/useDailyGoals');
-const mockUseDailyGoals = useDailyGoals as MockedFunction<typeof useDailyGoals>;
+// Mock the goals hook: each period's goal is its own
+vi.mock('../../../../hooks/useGoals');
+const mockUseGoals = useGoals as MockedFunction<typeof useGoals>;
 
 // Test wrapper component
 const TestWrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -30,14 +30,18 @@ const TestWrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   );
 };
 
-describe('DailyGoalSettings', () => {
-  const mockUpdateDailyGoal = vi.fn();
+describe('GoalSettings', () => {
+  const mockUpdateGoal = vi.fn();
+  const mockUpdateWeeklyGoal = vi.fn();
 
-  const setupMocks = (goal: any) => {
-    mockUseDailyGoals.mockReturnValue({
-      currentGoal: goal,
-      updateDailyGoal: mockUpdateDailyGoal,
-    } as any);
+  const setupMocks = (goal: any, weeklyGoal: any = null) => {
+    mockUseGoals.mockImplementation(
+      period =>
+        ({
+          currentGoal: period === 'day' ? goal : weeklyGoal,
+          updateGoal: period === 'day' ? mockUpdateGoal : mockUpdateWeeklyGoal,
+        }) as any
+    );
   };
 
   beforeEach(() => {
@@ -49,25 +53,45 @@ describe('DailyGoalSettings', () => {
   });
 
   it('should initialize form fields from currentGoal', () => {
-    render(<DailyGoalSettings />, { wrapper: TestWrapper });
+    render(<GoalSettings />, { wrapper: TestWrapper });
     expect(screen.getByLabelText(/daily target amount/i)).toHaveValue('100');
     expect(screen.getByRole('switch', { name: /enable daily earnings goal/i })).not.toBeChecked();
   });
 
+  it('sets the daily and the weekly goal apart, each with its own switch and amount', async () => {
+    const user = userEvent.setup();
+    mockUpdateWeeklyGoal.mockResolvedValue(undefined);
+    setupMocks(
+      { targetAmount: 100, currency: 'USD', isEnabled: true },
+      { targetAmount: 600, currency: 'USD', isEnabled: false }
+    );
+    render(<GoalSettings />, { wrapper: TestWrapper });
+
+    expect(screen.getByRole('heading', { name: 'Earnings Goals' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Daily goal' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Weekly goal' })).toHaveTextContent('It starts over each Sunday.');
+    expect(screen.getByLabelText(/weekly target amount/i)).toHaveValue('600');
+    expect(screen.getByLabelText(/weekly target amount/i)).toBeDisabled();
+
+    await user.click(screen.getByRole('switch', { name: /enable weekly earnings goal/i }));
+    expect(mockUpdateWeeklyGoal).toHaveBeenCalledWith({ targetAmount: 600, currency: 'USD', isEnabled: true });
+    expect(mockUpdateGoal).not.toHaveBeenCalled();
+  }, 30000);
+
   it('has no currency picker, since every amount in the app is in dollars', () => {
-    render(<DailyGoalSettings />, { wrapper: TestWrapper });
+    render(<GoalSettings />, { wrapper: TestWrapper });
     expect(screen.queryByRole('combobox', { name: 'Currency' })).not.toBeInTheDocument();
   });
 
   it('saves the switch at once, keeping a stored currency', async () => {
     const user = userEvent.setup();
-    mockUpdateDailyGoal.mockResolvedValue(undefined);
+    mockUpdateGoal.mockResolvedValue(undefined);
     setupMocks({ targetAmount: 150, currency: 'EUR', isEnabled: false });
-    render(<DailyGoalSettings />, { wrapper: TestWrapper });
+    render(<GoalSettings />, { wrapper: TestWrapper });
 
     await user.click(await screen.findByRole('switch', { name: /enable daily earnings goal/i }));
 
-    expect(mockUpdateDailyGoal).toHaveBeenCalledWith({
+    expect(mockUpdateGoal).toHaveBeenCalledWith({
       targetAmount: 150,
       currency: 'EUR',
       isEnabled: true,
@@ -77,58 +101,58 @@ describe('DailyGoalSettings', () => {
 
   it('should handle enabled goal state', () => {
     setupMocks({ targetAmount: 150, currency: 'EUR', isEnabled: true });
-    render(<DailyGoalSettings />, { wrapper: TestWrapper });
+    render(<GoalSettings />, { wrapper: TestWrapper });
     expect(screen.getByLabelText(/daily target amount/i)).toHaveValue('150');
     expect(screen.getByRole('switch', { name: /enable daily earnings goal/i })).toBeChecked();
   });
 
   it('should handle null currentGoal', () => {
     setupMocks(null);
-    render(<DailyGoalSettings />, { wrapper: TestWrapper });
+    render(<GoalSettings />, { wrapper: TestWrapper });
     expect(screen.getByLabelText(/daily target amount/i)).toHaveValue('');
     expect(screen.getByRole('switch', { name: /enable daily earnings goal/i })).not.toBeChecked();
   });
 
   it('saves a new amount when typing pauses', async () => {
     const user = userEvent.setup();
-    mockUpdateDailyGoal.mockResolvedValue(undefined);
+    mockUpdateGoal.mockResolvedValue(undefined);
     setupMocks({ targetAmount: 100, currency: 'USD', isEnabled: true });
-    render(<DailyGoalSettings />, { wrapper: TestWrapper });
+    render(<GoalSettings />, { wrapper: TestWrapper });
 
     const amount = screen.getByLabelText(/daily target amount/i);
     await user.clear(amount);
     await user.type(amount, '250');
 
     await waitFor(() =>
-      expect(mockUpdateDailyGoal).toHaveBeenCalledWith({ targetAmount: 250, currency: 'USD', isEnabled: true })
+      expect(mockUpdateGoal).toHaveBeenCalledWith({ targetAmount: 250, currency: 'USD', isEnabled: true })
     );
-    expect(mockUpdateDailyGoal).toHaveBeenCalledTimes(1);
+    expect(mockUpdateGoal).toHaveBeenCalledTimes(1);
   }, 30000);
 
   it('saves on Enter, and asks for an amount above zero', async () => {
     const user = userEvent.setup();
-    mockUpdateDailyGoal.mockResolvedValue(undefined);
+    mockUpdateGoal.mockResolvedValue(undefined);
     setupMocks({ targetAmount: 100, currency: 'USD', isEnabled: true });
-    render(<DailyGoalSettings />, { wrapper: TestWrapper });
+    render(<GoalSettings />, { wrapper: TestWrapper });
 
     const amount = screen.getByLabelText(/daily target amount/i);
     await user.clear(amount);
     await user.type(amount, '0{Enter}');
     expect(await screen.findByText('Enter an amount above zero')).toBeInTheDocument();
-    expect(mockUpdateDailyGoal).not.toHaveBeenCalled();
+    expect(mockUpdateGoal).not.toHaveBeenCalled();
 
     await user.clear(amount);
     await user.type(amount, '120{Enter}');
-    expect(mockUpdateDailyGoal).toHaveBeenCalledWith({ targetAmount: 120, currency: 'USD', isEnabled: true });
+    expect(mockUpdateGoal).toHaveBeenCalledWith({ targetAmount: 120, currency: 'USD', isEnabled: true });
   }, 30000);
 
-  it('should handle updateDailyGoal errors', async () => {
+  it('should handle updateGoal errors', async () => {
     const user = userEvent.setup();
-    mockUpdateDailyGoal.mockRejectedValue(new Error('Save failed'));
+    mockUpdateGoal.mockRejectedValue(new Error('Save failed'));
 
     const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-    render(<DailyGoalSettings />, { wrapper: TestWrapper });
+    render(<GoalSettings />, { wrapper: TestWrapper });
 
     await user.click(await screen.findByRole('switch', { name: /enable daily earnings goal/i }));
 
@@ -140,36 +164,34 @@ describe('DailyGoalSettings', () => {
 
   it('turns on a goal never set, at $0 in dollars until an amount is typed', async () => {
     setupMocks(null);
-    render(<DailyGoalSettings />, { wrapper: TestWrapper });
+    render(<GoalSettings />, { wrapper: TestWrapper });
 
     fireEvent.click(screen.getByRole('switch', { name: /enable daily earnings goal/i }));
     await waitFor(() =>
-      expect(mockUpdateDailyGoal).toHaveBeenCalledWith({ targetAmount: 0, currency: 'USD', isEnabled: true })
+      expect(mockUpdateGoal).toHaveBeenCalledWith({ targetAmount: 0, currency: 'USD', isEnabled: true })
     );
   });
 
   it('saves nothing for Enter on the amount already saved, or when the field is left while off', () => {
     setupMocks({ targetAmount: 150, currency: 'USD', isEnabled: true });
-    const { unmount } = render(<DailyGoalSettings />, { wrapper: TestWrapper });
+    const { unmount } = render(<GoalSettings />, { wrapper: TestWrapper });
     fireEvent.keyDown(screen.getByLabelText(/daily target amount/i), { key: 'Enter' });
-    expect(mockUpdateDailyGoal).not.toHaveBeenCalled();
+    expect(mockUpdateGoal).not.toHaveBeenCalled();
     unmount();
 
     setupMocks({ targetAmount: 150, currency: 'USD', isEnabled: false });
-    render(<DailyGoalSettings />, { wrapper: TestWrapper });
+    render(<GoalSettings />, { wrapper: TestWrapper });
     fireEvent.change(screen.getByLabelText(/daily target amount/i), { target: { value: '90' } });
     fireEvent.blur(screen.getByLabelText(/daily target amount/i));
-    expect(mockUpdateDailyGoal).not.toHaveBeenCalled();
+    expect(mockUpdateGoal).not.toHaveBeenCalled();
   });
 
   it('saves a changed amount when the field is left', async () => {
     setupMocks({ targetAmount: 150, currency: 'USD', isEnabled: true });
-    render(<DailyGoalSettings />, { wrapper: TestWrapper });
+    render(<GoalSettings />, { wrapper: TestWrapper });
 
     fireEvent.change(screen.getByLabelText(/daily target amount/i), { target: { value: '90' } });
     fireEvent.blur(screen.getByLabelText(/daily target amount/i));
-    await waitFor(() =>
-      expect(mockUpdateDailyGoal).toHaveBeenCalledWith(expect.objectContaining({ targetAmount: 90 }))
-    );
+    await waitFor(() => expect(mockUpdateGoal).toHaveBeenCalledWith(expect.objectContaining({ targetAmount: 90 })));
   });
 });

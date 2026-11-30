@@ -23,6 +23,7 @@ export const NotificationPreferencesSchema = z.object({
   /** Play the system sound with each one. */
   sound: flag(false),
   goalMilestones: flag(true),
+  weeklyGoalMilestones: flag(true),
   longRunReminder: flag(true),
   idlePause: flag(true),
   workLogCapture: flag(true),

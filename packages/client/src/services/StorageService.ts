@@ -14,7 +14,14 @@
 import { z } from 'zod';
 import { Task, TaskSchema } from '../types/task';
 import { NoteTemplate, TaskNote, NoteTemplateSchema, TaskNoteSchema } from '../types/notes';
-import { DailyGoal, DailyGoalAchievement, DailyGoalSchema, DailyGoalAchievementSchema } from '../types/goal';
+import {
+  DailyGoal,
+  DailyGoalAchievement,
+  DailyGoalSchema,
+  DailyGoalAchievementSchema,
+  WeeklyGoal,
+  WeeklyGoalAchievement,
+} from '../types/goal';
 import { Withdrawal, WithdrawalListSchema } from '../types/withdrawal';
 import { AccountSettings, AccountSettingsSchema, parseAccountSettings } from '../types/accountSettings';
 
@@ -40,6 +47,10 @@ export interface IStorageService {
   setDailyGoal(goal: DailyGoal): Promise<void>;
   getGoalAchievements(): Promise<DailyGoalAchievement[]>;
   setGoalAchievements(achievements: DailyGoalAchievement[]): Promise<void>;
+  getWeeklyGoal(): Promise<WeeklyGoal | null>;
+  setWeeklyGoal(goal: WeeklyGoal): Promise<void>;
+  getWeeklyGoalAchievements(): Promise<WeeklyGoalAchievement[]>;
+  setWeeklyGoalAchievements(achievements: WeeklyGoalAchievement[]): Promise<void>;
   getWithdrawals(): Promise<Withdrawal[]>;
   setWithdrawals(withdrawals: Withdrawal[]): Promise<void>;
   getAccountSettings(): Promise<AccountSettings | null>;
@@ -147,6 +158,23 @@ export class StorageService implements IStorageService {
 
   async setGoalAchievements(achievements: DailyGoalAchievement[]): Promise<void> {
     await this.setItem(STORAGE_KEYS.DAILY_GOAL_ACHIEVEMENTS, achievements, z.array(DailyGoalAchievementSchema));
+  }
+
+  // The weekly goal has the daily goal's shape (its dates are Sundays)
+  async getWeeklyGoal(): Promise<WeeklyGoal | null> {
+    return await this.getItem(STORAGE_KEYS.WEEKLY_GOAL, null, DailyGoalSchema.nullable());
+  }
+
+  async setWeeklyGoal(goal: WeeklyGoal): Promise<void> {
+    await this.setItem(STORAGE_KEYS.WEEKLY_GOAL, goal, DailyGoalSchema);
+  }
+
+  async getWeeklyGoalAchievements(): Promise<WeeklyGoalAchievement[]> {
+    return await this.getItem(STORAGE_KEYS.WEEKLY_GOAL_ACHIEVEMENTS, [], z.array(DailyGoalAchievementSchema));
+  }
+
+  async setWeeklyGoalAchievements(achievements: WeeklyGoalAchievement[]): Promise<void> {
+    await this.setItem(STORAGE_KEYS.WEEKLY_GOAL_ACHIEVEMENTS, achievements, z.array(DailyGoalAchievementSchema));
   }
 
   async getWithdrawals(): Promise<Withdrawal[]> {

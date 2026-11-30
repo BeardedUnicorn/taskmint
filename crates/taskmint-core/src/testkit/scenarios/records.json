@@ -11,7 +11,9 @@
           "noteTemplates": 0,
           "dailyGoal": 0,
           "dailyGoalAchievements": 0,
-          "withdrawals": 0
+          "withdrawals": 0,
+          "weeklyGoal": 0,
+          "weeklyGoalAchievements": 0
         }
       }
     },

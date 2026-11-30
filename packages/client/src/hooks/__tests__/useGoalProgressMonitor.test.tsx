@@ -1,9 +1,9 @@
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { ReactNode } from 'react';
-import { useDailyGoalProgressMonitor, nextGoalMilestone, EXCEEDED_TIER } from '../useDailyGoalProgressMonitor';
-import { useDailyGoals } from '../useDailyGoals';
-import { DailyGoalProvider } from '../../contexts/DailyGoalContext';
+import { useGoalProgressMonitor, nextGoalMilestone, EXCEEDED_TIER } from '../useGoalProgressMonitor';
+import { useDailyGoals, useWeeklyGoals } from '../useGoals';
+import { GoalProvider } from '../../contexts/GoalContext';
 import { STORAGE_KEYS } from '../../constants';
 import { Task } from '../../types/task';
 import { TaskSession, TimerState } from '../../types/timer';
@@ -72,9 +72,9 @@ function storeGoal(targetAmount: number, lastNotificationDate = formatDateString
   });
 }
 
-const wrapper = ({ children }: { children: ReactNode }) => <DailyGoalProvider>{children}</DailyGoalProvider>;
+const wrapper = ({ children }: { children: ReactNode }) => <GoalProvider>{children}</GoalProvider>;
 
-describe('useDailyGoalProgressMonitor', () => {
+describe('useGoalProgressMonitor', () => {
   beforeEach(() => {
     window.localStorage.clear();
     // Local noon: a timer started an hour or two "ago" is still today's,
@@ -92,7 +92,9 @@ describe('useDailyGoalProgressMonitor', () => {
 
   it("counts the running timer in today's earnings", () => {
     storeGoal(100);
-    const { result } = renderHook(() => useDailyGoalProgressMonitor({ sessions: runningFor(0.5), tasks }), { wrapper });
+    const { result } = renderHook(() => useGoalProgressMonitor('day', { sessions: runningFor(0.5), tasks }), {
+      wrapper,
+    });
 
     expect(result.current.enabled).toBe(true);
     expect(result.current.target).toBe(100);
@@ -104,7 +106,7 @@ describe('useDailyGoalProgressMonitor', () => {
     storeGoal(100);
     const { result } = renderHook(
       () => ({
-        progress: useDailyGoalProgressMonitor({ sessions: runningFor(1), tasks }),
+        progress: useGoalProgressMonitor('day', { sessions: runningFor(1), tasks }),
         goals: useDailyGoals(),
       }),
       { wrapper }
@@ -115,10 +117,10 @@ describe('useDailyGoalProgressMonitor', () => {
 
   it("records a milestone a phone's alarm announced without announcing it again", async () => {
     storeGoal(100);
-    noteGoalAlarm(50, Date.now() - HOUR / 6, Date.now() - HOUR);
+    noteGoalAlarm('day', 50, Date.now() - HOUR / 6, Date.now() - HOUR);
     const { result } = renderHook(
       () => ({
-        progress: useDailyGoalProgressMonitor({ sessions: runningFor(1), tasks }),
+        progress: useGoalProgressMonitor('day', { sessions: runningFor(1), tasks }),
         goals: useDailyGoals(),
       }),
       { wrapper }
@@ -133,7 +135,7 @@ describe('useDailyGoalProgressMonitor', () => {
     const today = formatDateString(new Date());
     const { result } = renderHook(
       () => ({
-        progress: useDailyGoalProgressMonitor({ sessions: runningFor(0.25), tasks }),
+        progress: useGoalProgressMonitor('day', { sessions: runningFor(0.25), tasks }),
         goals: useDailyGoals(),
       }),
       { wrapper }
@@ -141,7 +143,7 @@ describe('useDailyGoalProgressMonitor', () => {
 
     await waitFor(() => expect(result.current.goals.achievements.find(r => r.date === today)?.goalAmount).toBe(100));
     await act(async () => {
-      await result.current.goals.updateDailyGoal({ targetAmount: 120 });
+      await result.current.goals.updateGoal({ targetAmount: 120 });
     });
     await waitFor(() => expect(result.current.goals.achievements.find(r => r.date === today)?.goalAmount).toBe(120));
     expect(result.current.goals.achievements.filter(r => r.date === today)).toHaveLength(1);
@@ -152,7 +154,7 @@ describe('useDailyGoalProgressMonitor', () => {
     storeGoal(200);
     const { result } = renderHook(
       () => ({
-        progress: useDailyGoalProgressMonitor({ sessions: runningFor(1.5), tasks }),
+        progress: useGoalProgressMonitor('day', { sessions: runningFor(1.5), tasks }),
         settings: useDailyGoals(),
       }),
       { wrapper }
@@ -164,7 +166,7 @@ describe('useDailyGoalProgressMonitor', () => {
     // 75% milestone. With separate copies it wrote back its own goal and
     // reverted the target to $200.
     await act(async () => {
-      await result.current.settings.updateDailyGoal({ targetAmount: 100 });
+      await result.current.settings.updateGoal({ targetAmount: 100 });
     });
 
     await waitFor(() => expect(result.current.settings.currentGoal?.lastNotifiedPercent).toBe(75));
@@ -203,7 +205,7 @@ describe('useDailyGoalProgressMonitor', () => {
       },
     ];
     const { result } = renderHook(
-      () => ({ progress: useDailyGoalProgressMonitor({ sessions, tasks }), goals: useDailyGoals() }),
+      () => ({ progress: useGoalProgressMonitor('day', { sessions, tasks }), goals: useDailyGoals() }),
       { wrapper }
     );
     await act(() => vi.advanceTimersByTimeAsync(0));
@@ -221,7 +223,7 @@ describe('useDailyGoalProgressMonitor', () => {
   });
 
   it('reports nothing when no goal is set', () => {
-    const { result } = renderHook(() => useDailyGoalProgressMonitor({ sessions: runningFor(1), tasks }), { wrapper });
+    const { result } = renderHook(() => useGoalProgressMonitor('day', { sessions: runningFor(1), tasks }), { wrapper });
     expect(result.current.enabled).toBe(false);
     expect(result.current.percent).toBe(0);
   });
@@ -229,7 +231,114 @@ describe('useDailyGoalProgressMonitor', () => {
 
 describe('useDailyGoals', () => {
   it('needs the provider', () => {
-    expect(() => renderHook(() => useDailyGoals())).toThrow(/DailyGoalProvider/);
+    expect(() => renderHook(() => useDailyGoals())).toThrow(/useDailyGoals must be used within a GoalProvider/);
+    expect(() => renderHook(() => useWeeklyGoals())).toThrow(/useWeeklyGoals must be used within a GoalProvider/);
+  });
+});
+
+/** A stopped timer that ran `hours` from `start` at $60/hr. */
+function workedAt(start: Date, hours: number, id: string): TaskSession {
+  const end = new Date(start.getTime() + hours * HOUR);
+  return {
+    ...runningFor(0)[0],
+    id,
+    timerInstances: [
+      {
+        id: `${id}-i`,
+        sessionId: id,
+        startTime: start.toISOString(),
+        endTime: end.toISOString(),
+        duration: hours * HOUR,
+        pausedDuration: 0,
+        state: TimerState.stopped,
+        createdAt: start.toISOString(),
+        updatedAt: end.toISOString(),
+      },
+    ],
+    totalDuration: hours * HOUR,
+    isActive: false,
+    date: formatDateString(start),
+  };
+}
+
+function storeWeeklyGoal(targetAmount: number, lastNotificationDate: string) {
+  const now = new Date().toISOString();
+  seedAppRecords({
+    [STORAGE_KEYS.WEEKLY_GOAL]: {
+      targetAmount,
+      currency: 'USD',
+      isEnabled: true,
+      lastNotifiedPercent: 0,
+      lastNotificationDate,
+      createdAt: now,
+      updatedAt: now,
+    },
+  });
+}
+
+describe('the weekly goal', () => {
+  // Wednesday, Nov 18 2026; the week began on Sunday the 15th
+  const wednesday = new Date(2026, 10, 18, 12, 0);
+  const sunday = '2026-11-15';
+  // Monday 2h and Tuesday 3h: $300 this week; Saturday the 14th's hour is last week's
+  const week = [
+    workedAt(new Date(2026, 10, 14, 9), 1, 'sat'),
+    workedAt(new Date(2026, 10, 16, 9), 2, 'mon'),
+    workedAt(new Date(2026, 10, 17, 9), 3, 'tue'),
+  ];
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    mockNotify.mockClear();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(wednesday);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("counts the week's days since Sunday, and no day before it", () => {
+    storeWeeklyGoal(1000, sunday);
+    const { result } = renderHook(() => useGoalProgressMonitor('week', { sessions: week, tasks }), { wrapper });
+
+    expect(result.current.enabled).toBe(true);
+    expect(result.current.earned).toBeCloseTo(300, 5);
+    expect(result.current.percent).toBeCloseTo(30, 5);
+  });
+
+  it('announces its milestones as the weekly goal, once a week, and keeps the week its target', async () => {
+    storeWeeklyGoal(500, sunday);
+    const { result } = renderHook(
+      () => ({ progress: useGoalProgressMonitor('week', { sessions: week, tasks }), goals: useWeeklyGoals() }),
+      { wrapper }
+    );
+
+    await waitFor(() => expect(result.current.goals.currentGoal?.lastNotifiedPercent).toBe(50));
+    expect(mockNotify).toHaveBeenCalledWith({
+      category: 'weeklyGoal',
+      severity: 'success',
+      title: 'Halfway to your weekly goal!',
+      message: "You've earned $300.00 of your $500.00 weekly target. Keep up the great work!",
+    });
+    expect(result.current.goals.currentGoal?.lastNotificationDate).toBe(sunday);
+    await waitFor(() => expect(result.current.goals.achievements).toHaveLength(1));
+    expect(result.current.goals.achievements[0]).toMatchObject({ date: sunday, goalAmount: 500 });
+    // The daily goal's records are untouched
+    expect(readAppRecord(STORAGE_KEYS.DAILY_GOAL)).toBeUndefined();
+  });
+
+  it('starts over on a new week, without a notification on its first check', async () => {
+    storeWeeklyGoal(500, '2026-11-08');
+    const { result } = renderHook(
+      () => ({ progress: useGoalProgressMonitor('week', { sessions: week, tasks }), goals: useWeeklyGoals() }),
+      { wrapper }
+    );
+
+    await waitFor(() => expect(result.current.goals.currentGoal?.lastNotificationDate).toBe(sunday));
+    // Then this week's 50% follows, once
+    await waitFor(() => expect(result.current.goals.currentGoal?.lastNotifiedPercent).toBe(50));
+    expect(mockNotify).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -258,6 +367,26 @@ describe('nextGoalMilestone', () => {
     expect(nextGoalMilestone(at(150), 101)).toBeNull();
   });
 
+  it("says the weekly goal's milestones are the week's", () => {
+    expect(nextGoalMilestone(at(55), 0, 'week')?.title).toBe('Halfway to your weekly goal!');
+    expect(nextGoalMilestone(at(80), 50, 'week')).toMatchObject({
+      title: "You're 75% there this week!",
+      body: "You've earned $80.00 of your $100.00 weekly target. Almost at your goal!",
+    });
+    expect(nextGoalMilestone(at(100), 75, 'week')).toMatchObject({
+      title: 'Weekly Goal Achieved!',
+      body: "Fantastic job! You've reached your weekly target of $100.00!",
+    });
+    expect(nextGoalMilestone(at(130), 100, 'week')).toMatchObject({
+      title: 'Weekly Goal CRUSHED!',
+      body: "Amazing! You've exceeded your weekly target by $30.00. You're on fire this week!",
+    });
+    // The daily goal's say what they always did
+    expect(nextGoalMilestone(at(130), 100)?.body).toBe(
+      "Amazing! You've exceeded your daily target by $30.00. You're on fire today!"
+    );
+  });
+
   it("formats amounts in the goal's currency", () => {
     const milestone = nextGoalMilestone({ percent: 50, earned: 50, target: 100, currency: 'EUR' }, 0);
     expect(milestone?.body).toContain('€50.00');
@@ -283,7 +412,7 @@ describe('goal notifications', () => {
     mockNotify.mockClear();
     storeGoal(100, '2020-01-01');
     const { result } = renderHook(
-      () => ({ progress: useDailyGoalProgressMonitor({ sessions: runningFor(1), tasks }), goals: useDailyGoals() }),
+      () => ({ progress: useGoalProgressMonitor('day', { sessions: runningFor(1), tasks }), goals: useDailyGoals() }),
       { wrapper }
     );
     await waitFor(() =>
@@ -295,7 +424,7 @@ describe('goal notifications', () => {
     storeGoal(60);
     const today = formatDateString(new Date());
     const hit = renderHook(
-      () => ({ progress: useDailyGoalProgressMonitor({ sessions: runningFor(1), tasks }), goals: useDailyGoals() }),
+      () => ({ progress: useGoalProgressMonitor('day', { sessions: runningFor(1), tasks }), goals: useDailyGoals() }),
       { wrapper }
     );
     await waitFor(() => expect(hit.result.current.goals.achievements.find(r => r.date === today)?.status).toBe('hit'));
@@ -303,7 +432,7 @@ describe('goal notifications', () => {
 
     storeGoal(60);
     const exceeded = renderHook(
-      () => ({ progress: useDailyGoalProgressMonitor({ sessions: runningFor(2), tasks }), goals: useDailyGoals() }),
+      () => ({ progress: useGoalProgressMonitor('day', { sessions: runningFor(2), tasks }), goals: useDailyGoals() }),
       { wrapper }
     );
     await waitFor(() =>
@@ -320,7 +449,7 @@ describe('goal notifications', () => {
       return undefined;
     });
     const { result } = renderHook(
-      () => ({ progress: useDailyGoalProgressMonitor({ sessions: runningFor(1), tasks }), goals: useDailyGoals() }),
+      () => ({ progress: useGoalProgressMonitor('day', { sessions: runningFor(1), tasks }), goals: useDailyGoals() }),
       { wrapper }
     );
     await waitFor(() => expect(mockNotify).toHaveBeenCalledTimes(1));
@@ -340,7 +469,7 @@ describe('goal notifications', () => {
 
     const { rerender, result } = renderHook(
       ({ sessions }) => ({
-        progress: useDailyGoalProgressMonitor({ sessions, tasks }),
+        progress: useGoalProgressMonitor('day', { sessions, tasks }),
         goals: useDailyGoals(),
       }),
       { wrapper, initialProps: { sessions: runningFor(1) } }

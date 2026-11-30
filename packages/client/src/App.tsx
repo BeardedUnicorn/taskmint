@@ -16,8 +16,8 @@ import { PageSkeleton } from './components/layout/PageLayout';
 import { CommandCenter } from './components/command/CommandCenter';
 import { NotificationBell } from './components/notifications/NotificationBell';
 import { NavigationProvider, useNavigation } from './contexts/NavigationContext';
-import { DailyGoalProvider } from './contexts/DailyGoalContext';
-import { DailyGoalProgressProvider } from './contexts/DailyGoalProgressContext';
+import { GoalProvider } from './contexts/GoalContext';
+import { GoalProgressProvider } from './contexts/GoalProgressContext';
 import { AboutProvider } from './components/about/About';
 import { TaskNotesProvider } from './contexts/TaskNotesContext';
 import { NoteTemplatesProvider } from './contexts/NoteTemplatesContext';
@@ -268,7 +268,7 @@ function App() {
         <NavigationProvider>
           <NotificationProvider>
             <TaskManagementProvider>
-              <DailyGoalProvider>
+              <GoalProvider>
                 <ActiveTimerProvider>
                   <SessionManagementProvider>
                     <TaskNotesProvider>
@@ -277,11 +277,11 @@ function App() {
                           <WithdrawalsProvider>
                             <PayoutDataProvider>
                               <BackupSettingsProvider>
-                                <DailyGoalProgressProvider>
+                                <GoalProgressProvider>
                                   <AboutProvider>
                                     <AppContent />
                                   </AboutProvider>
-                                </DailyGoalProgressProvider>
+                                </GoalProgressProvider>
                               </BackupSettingsProvider>
                             </PayoutDataProvider>
                           </WithdrawalsProvider>
@@ -290,7 +290,7 @@ function App() {
                     </TaskNotesProvider>
                   </SessionManagementProvider>
                 </ActiveTimerProvider>
-              </DailyGoalProvider>
+              </GoalProvider>
             </TaskManagementProvider>
           </NotificationProvider>
         </NavigationProvider>

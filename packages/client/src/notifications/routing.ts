@@ -31,6 +31,8 @@ function categoryRoute(category: NotificationCategory, severity: Severity): Cate
   switch (category) {
     case 'goal':
       return { route: 'always', kind: 'goalMilestone', preference: 'goalMilestones' };
+    case 'weeklyGoal':
+      return { route: 'always', kind: 'weeklyGoalMilestone', preference: 'weeklyGoalMilestones' };
     case 'dailySummary':
       return { route: 'always', kind: 'dailySummary', preference: 'dailySummary' };
     case 'test':

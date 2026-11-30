@@ -10,7 +10,7 @@
     <string name="widget_calendar_label">Calendar</string>
     <string name="widget_calendar_description">Your recent weeks day by day, and the releases and withdrawal opening ahead</string>
     <string name="widget_week_label">This week</string>
-    <string name="widget_week_description">A bar for each day this week, against your daily goal</string>
+    <string name="widget_week_description">A bar for each day this week, against your daily goal, and the week against your weekly goal</string>
     <!-- The week the figures are from, once it has ended (TaskMint closed since) -->
     <string name="widget_last_week">Last week</string>
     <string name="widget_week_of">Week of %1$s</string>
@@ -26,6 +26,8 @@
     <string name="widget_goal_short">%1$d%%</string>
     <string name="widget_time_today">%1$s today</string>
     <string name="widget_of_goal">of goal</string>
+    <!-- Under the week's figures (Today, tall) and its header (This week) -->
+    <string name="widget_week_goal_percent">%1$d%% of weekly goal</string>
     <!-- Beside today's money while a timer runs, and under it one row tall -->
     <string name="widget_earned_today">earned today</string>
     <string name="widget_earned">earned</string>

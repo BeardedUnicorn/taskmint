@@ -118,6 +118,20 @@ The days move as well, on the reader's clock:
 A snapshot without `parts` or `growth` (an older TaskMint's) is shown as
 written.
 
+## The goals
+
+- `today.goalPercent`: today's progress toward the daily goal, in whole
+  percents (it can pass 100); `null` with no daily goal.
+- `today.week.goalPercent` and `week.goalPercent`: this week's (Sunday to
+  Saturday) toward the weekly goal, the same figure in both, so the Today
+  widget and the This week chart each redraw on their own part; `null` with
+  no weekly goal. A snapshot without them (an older TaskMint's) shows no
+  weekly goal.
+- `week.goalLevel`: where the daily goal's line crosses the This week chart.
+
+Like the money, they're as of the writing: a running timer moves them only
+when the figures are written again.
+
 ## Who's told
 
 A Cloud Function (`apps/functions`, [ADR 0005](../adr/0005-widget-push.md))

@@ -8,7 +8,7 @@ import { formatCents } from '../../../utils/payoutCalculator';
 import { formatDate, formatDurationCompact } from '../../../utils/formatters';
 import { formatClockTime, formatShortDate } from '../../../utils/locale';
 import { parseDateStringLocal } from '../../../utils/dateHelpers';
-import { CalendarDay, CalendarWeek, dayGoalPercent, dayWorked } from './calendarMonth';
+import { CalendarDay, CalendarWeek, dayGoalPercent, dayWorked, weekGoalPercent } from './calendarMonth';
 
 /** "$450.00", or "~$450.00" when part of it is estimated from tracked time. */
 export const earnedText = ({ earnedCents, estimatedCents }: { earnedCents: number; estimatedCents: number }) =>
@@ -43,8 +43,15 @@ export function describeDay(day: CalendarDay, money: (cents: number) => string =
 /** "Week of Nov 1" */
 export const weekTitle = (week: CalendarWeek) => `Week of ${formatShortDate(parseDateStringLocal(week.days[0].date))}`;
 
-/** The week in words: "Week of Nov 1: 14h 5m, $402.00". */
+/** "62% of the weekly goal" for a week with work and a goal, else null. */
+export function weekGoalText(week: CalendarWeek): string | null {
+  const percent = weekGoalPercent(week);
+  return percent === null ? null : `${Math.round(percent)}% of the weekly goal`;
+}
+
+/** The week in words: "Week of Nov 1: 14h 5m, $402.00; 80% of the weekly goal". */
 export function describeWeek(week: CalendarWeek): string {
   const worked = week.earnedCents > 0 || week.timeMs > 0;
-  return `${weekTitle(week)}: ${worked ? `${formatDurationCompact(week.timeMs)}, ${earnedText(week)}` : 'nothing tracked'}`;
+  const goal = weekGoalText(week);
+  return `${weekTitle(week)}: ${worked ? `${formatDurationCompact(week.timeMs)}, ${earnedText(week)}` : 'nothing tracked'}${goal ? `; ${goal}` : ''}`;
 }

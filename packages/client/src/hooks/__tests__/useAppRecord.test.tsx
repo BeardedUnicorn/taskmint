@@ -2,8 +2,8 @@ import { renderHook, act, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ReactNode } from 'react';
 import { useAppRecord } from '../useAppRecord';
-import { useDailyGoals } from '../useDailyGoals';
-import { DailyGoalProvider } from '../../contexts/DailyGoalContext';
+import { useDailyGoals } from '../useGoals';
+import { GoalProvider } from '../../contexts/GoalContext';
 import { loadAppRecords, readAppRecord, resetAppRecordsForTests } from '../../services/appRecords';
 import { fakeBackend } from '../../testing';
 
@@ -68,11 +68,11 @@ describe('useAppRecord', () => {
 
   it('keeps the daily goal in the app records', async () => {
     await loadWith({});
-    const wrapper = ({ children }: { children: ReactNode }) => <DailyGoalProvider>{children}</DailyGoalProvider>;
+    const wrapper = ({ children }: { children: ReactNode }) => <GoalProvider>{children}</GoalProvider>;
     const { result } = renderHook(() => useDailyGoals(), { wrapper });
 
     await act(async () => {
-      await result.current.updateDailyGoal({ targetAmount: 150, isEnabled: true });
+      await result.current.updateGoal({ targetAmount: 150, isEnabled: true });
     });
 
     expect(readAppRecord('dailyGoal')).toMatchObject({ targetAmount: 150, isEnabled: true });

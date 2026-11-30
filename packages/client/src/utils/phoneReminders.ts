@@ -5,30 +5,51 @@
  *
  * - the long-run reminder, when the running timer reaches the hours set;
  * - the end-of-day summary, at its time, with that day's figures then;
- * - the daily goal's milestones still to come today, when the running timer
- *   earns its way to each.
+ * - the goals' milestones still to come, the daily goal's today and the
+ *   weekly goal's this week, when the running timer earns its way to each.
  *
  * Pausing, stopping or any other change works them out again
  * (usePhoneReminders), so an alarm never goes off for a timer that stopped
  * in the app. Pure.
  */
 
-import { DAILY_SUMMARY_ID, GOAL_MILESTONE_ID, LONG_RUN_REMINDER_ID } from '@taskmint/contracts';
+import {
+  DAILY_SUMMARY_ID,
+  GOAL_MILESTONE_ID,
+  LONG_RUN_REMINDER_ID,
+  WEEKLY_GOAL_MILESTONE_ID,
+} from '@taskmint/contracts';
 import type { LaterNotification } from '../backend/types';
 import type { DailyGoal } from '../types/goal';
 import type { Task } from '../types/task';
 import { type TaskSession, TimerState } from '../types/timer';
 import { buildDailySummary } from '../hooks/useDailySummary';
-import { EXCEEDED_TIER, nextGoalMilestone } from '../hooks/useDailyGoalProgressMonitor';
+import { EXCEEDED_TIER, nextGoalMilestone } from '../hooks/useGoalProgressMonitor';
 import { formatDateString } from './dateHelpers';
-import { earningsOnDate } from './earnings';
+import { earningsBetween } from './earnings';
+import { currentPeriodStart, GOAL_PERIODS, type GoalPeriod, periodEnd, periodEndMs } from './goalPeriods';
 import { formatDurationCompact } from './formatters';
 import { getInstanceElapsedMs, instanceTaskName } from './timerHelpers';
 
 const HOUR_MS = 3_600_000;
 
-/** The daily goal's milestones, each with its own alarm (GOAL_MILESTONE_ID + its index). */
+/** A goal's milestones, each with its own alarm (its period's first id + its index). */
 export const GOAL_TIERS = [50, 75, 100, EXCEEDED_TIER] as const;
+
+/** Each goal's first alarm id: the daily goal's 4130–4133, the weekly goal's 4134–4137. */
+export const GOAL_ALARM_IDS: Record<GoalPeriod, number> = {
+  day: GOAL_MILESTONE_ID,
+  week: WEEKLY_GOAL_MILESTONE_ID,
+};
+
+/** The goal and milestone an alarm id is for, or null for another reminder's. */
+export function goalAlarmOf(id: number): { period: GoalPeriod; tier: number } | null {
+  for (const period of GOAL_PERIODS) {
+    const tier = GOAL_TIERS[id - GOAL_ALARM_IDS[period]];
+    if (tier !== undefined) return { period, tier };
+  }
+  return null;
+}
 
 /** "Writing's timer has been running for 4h 0m.", as the desktop's reminder says it. */
 function longRunBody(task: string, hours: number): string {
@@ -55,12 +76,14 @@ export function dailySummaryAlarm({
   sessions,
   tasks,
   goal,
+  weeklyGoal = null,
   time,
   nowMs,
 }: {
   sessions: TaskSession[];
   tasks: Task[];
   goal: DailyGoal | null;
+  weeklyGoal?: DailyGoal | null;
   time: string;
   nowMs: number;
 }): LaterNotification | null {
@@ -69,30 +92,40 @@ export function dailySummaryAlarm({
   const at = new Date(now);
   at.setHours(hours, minutes, 0, 0);
   if (at.getTime() <= nowMs) return null;
-  const summary = buildDailySummary({ sessions, tasks, goal, date: formatDateString(now), nowMs: at.getTime() });
+  const summary = buildDailySummary({
+    sessions,
+    tasks,
+    goal,
+    weeklyGoal,
+    date: formatDateString(now),
+    nowMs: at.getTime(),
+  });
   return summary && { id: DAILY_SUMMARY_ID, atMs: at.getTime(), kind: 'dailySummary', ...summaryText(summary) };
 }
 
 const summaryText = ({ title, message }: { title: string; message: string }) => ({ title, body: message });
 
-/** The highest tier announced today (older builds stored 101 for "well past it"). */
-function announced(goal: DailyGoal, today: string): number {
-  if (goal.lastNotificationDate !== today) return 0;
+/** The highest tier announced in the period starting `start` (older builds stored 101 for "well past it"). */
+function announced(goal: DailyGoal, start: string): number {
+  if (goal.lastNotificationDate !== start) return 0;
   return goal.lastNotifiedPercent > 100 ? EXCEEDED_TIER : goal.lastNotifiedPercent;
 }
 
 /**
- * Today's milestones still to come, one per GOAL_TIERS entry (null: none):
- * when the running timer's earnings reach each, if that's still today. A
+ * The goal's milestones still to come this period (today for the daily goal,
+ * this week for the weekly one), one per GOAL_TIERS entry (null: none): when
+ * the running timer's earnings reach each, if that's still in the period. A
  * tier already announced, or already reached (the app announces that one),
  * has none.
  */
 export function goalMilestoneAlarms({
+  period = 'day',
   sessions,
   tasks,
   goal,
   nowMs,
 }: {
+  period?: GoalPeriod;
   sessions: TaskSession[];
   tasks: Task[];
   goal: DailyGoal | null;
@@ -100,29 +133,29 @@ export function goalMilestoneAlarms({
 }): Array<LaterNotification | null> {
   const none = GOAL_TIERS.map(() => null);
   if (!goal?.isEnabled || goal.targetAmount <= 0) return none;
-  const today = formatDateString(new Date(nowMs));
-  const earned = earningsOnDate(sessions, tasks, today, nowMs);
+  const start = currentPeriodStart(period, nowMs);
+  const end = periodEnd(period, start);
+  const earned = earningsBetween(sessions, tasks, start, end, nowMs);
   // What an hour more of the running timer adds (nothing without one)
-  const perHour = earningsOnDate(sessions, tasks, today, nowMs + HOUR_MS) - earned;
+  const perHour = earningsBetween(sessions, tasks, start, end, nowMs + HOUR_MS) - earned;
   if (perHour <= 0) return none;
 
-  const tomorrow = new Date(nowMs);
-  tomorrow.setHours(24, 0, 0, 0);
-  const last = announced(goal, today);
+  const endsAtMs = periodEndMs(period, nowMs);
+  const last = announced(goal, start);
   const { targetAmount: target, currency } = goal;
   return GOAL_TIERS.map((tier, index) => {
     const reachedAt = (target * tier) / 100;
     if (tier <= last || earned >= reachedAt) return null;
     const atMs = Math.round(nowMs + ((reachedAt - earned) / perHour) * HOUR_MS);
-    if (atMs >= tomorrow.getTime()) return null;
+    if (atMs >= endsAtMs) return null;
     // As the app words it, the tier before announced by then
     const before = Math.max(last, index === 0 ? 0 : GOAL_TIERS[index - 1]);
-    const milestone = nextGoalMilestone({ percent: tier, earned: reachedAt, target, currency }, before);
+    const milestone = nextGoalMilestone({ percent: tier, earned: reachedAt, target, currency }, before, period);
     return (
       milestone && {
-        id: GOAL_MILESTONE_ID + index,
+        id: GOAL_ALARM_IDS[period] + index,
         atMs,
-        kind: 'goalMilestone',
+        kind: period === 'day' ? 'goalMilestone' : 'weeklyGoalMilestone',
         title: milestone.title,
         body: milestone.body,
       }

@@ -9,8 +9,8 @@ import { vi, describe, it, expect, beforeEach } from 'vitest';
 import { fireEvent, render, screen, within } from '../../../../__tests__/setup/test-helpers';
 import { HomePage } from '../HomePage';
 import { NavigationProvider, useNavigation } from '../../../../contexts/NavigationContext';
-import { DailyGoalProgressContext } from '../../../../contexts/DailyGoalProgressContext';
-import { DailyGoalProgressData } from '../../../../hooks/useDailyGoalProgressMonitor';
+import { DailyGoalProgressContext, WeeklyGoalProgressContext } from '../../../../contexts/GoalProgressContext';
+import { GoalProgressData } from '../../../../hooks/useGoalProgressMonitor';
 import { PayoutData } from '../../../../hooks/usePayoutData';
 import { PayoutDayCell } from '../../../../utils/payoutCalculator';
 import { Task } from '../../../../types/task';
@@ -45,7 +45,7 @@ vi.mock('../../../../contexts/TaskManagementContext', () => ({
 /** Wednesday, November 11 2026, noon: its week runs Sunday the 8th to Saturday the 14th. */
 const NOW = new Date(2026, 10, 11, 12, 0).getTime();
 
-const noGoal: DailyGoalProgressData = { enabled: false, earned: 0, target: 0, percent: 0, currency: 'USD' };
+const noGoal: GoalProgressData = { enabled: false, earned: 0, target: 0, percent: 0, currency: 'USD' };
 
 function cell(workDay: string, overrides: Partial<PayoutDayCell> = {}): PayoutDayCell {
   return {
@@ -74,14 +74,16 @@ function Where() {
 const onStartWork = vi.fn();
 const onAddTime = vi.fn();
 
-function renderHome(data: Partial<PayoutData> = {}, goal = noGoal) {
+function renderHome(data: Partial<PayoutData> = {}, goal = noGoal, weeklyGoal = noGoal) {
   return render(
     <NavigationProvider>
       <DailyGoalProgressContext.Provider value={goal}>
-        <MoneyProviders payoutData={createMockPayoutData({ nowMs: NOW, ...data })}>
-          <HomePage onStartWork={onStartWork} onAddTime={onAddTime} />
-          <Where />
-        </MoneyProviders>
+        <WeeklyGoalProgressContext.Provider value={weeklyGoal}>
+          <MoneyProviders payoutData={createMockPayoutData({ nowMs: NOW, ...data })}>
+            <HomePage onStartWork={onStartWork} onAddTime={onAddTime} />
+            <Where />
+          </MoneyProviders>
+        </WeeklyGoalProgressContext.Provider>
       </DailyGoalProgressContext.Provider>
     </NavigationProvider>
   );
@@ -198,8 +200,18 @@ describe('HomePage', () => {
     expect(screen.queryByRole('group', { name: /Today's goal/ })).not.toBeInTheDocument();
     unmount();
 
-    renderHome({}, { enabled: true, earned: 40, target: 100, percent: 40, currency: 'USD' });
+    const { unmount: unmountDaily } = renderHome(
+      {},
+      { enabled: true, earned: 40, target: 100, percent: 40, currency: 'USD' }
+    );
     expect(screen.getByRole('group', { name: "Today's goal: $40.00 of $100.00 (40%)" })).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: /This week's goal/ })).not.toBeInTheDocument();
+    unmountDaily();
+
+    // The weekly goal alone shows the card too, with this week's progress
+    renderHome({}, noGoal, { enabled: true, earned: 300, target: 1000, percent: 30, currency: 'USD' });
+    expect(screen.getByRole('group', { name: "This week's goal: $300.00 of $1,000.00 (30%)" })).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: /Today's goal/ })).not.toBeInTheDocument();
   });
 
   it('nudges an import once the last one is a few days old', () => {

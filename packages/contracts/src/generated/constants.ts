@@ -100,6 +100,9 @@ export const DAILY_SUMMARY_ID = 4120;
 /** The id of the phone's 50% goal milestone alarm; the next three are 75%, 100% and well past it. */
 export const GOAL_MILESTONE_ID = 4130;
 
+/** The id of the phone's 50% weekly goal milestone alarm; the next three are 75%, 100% and well past it. */
+export const WEEKLY_GOAL_MILESTONE_ID = 4134;
+
 /** What a launcher shortcut or a home-screen widget's button asks the app to do. */
 export const LAUNCH_ACTIONS = {
   START_WORK: "start-work",
@@ -123,6 +126,8 @@ export const APP_RECORD_KEYS = [
   "withdrawals",
   "accountSettings",
   "scheduledWithdrawal",
+  "weeklyGoal",
+  "weeklyGoalAchievements",
 ] as const;
 
 /** `source` of sessions synthesized from imported work-log entries. */

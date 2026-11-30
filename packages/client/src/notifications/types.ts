@@ -20,6 +20,7 @@ export type NotificationCategory =
   | 'backup'
   | 'workLog'
   | 'goal'
+  | 'weeklyGoal'
   | 'dailySummary'
   | 'longRun'
   | 'idle'

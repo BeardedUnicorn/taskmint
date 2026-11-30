@@ -1,21 +1,27 @@
 /**
  * Goal Progress
  *
- * Today's earnings against the daily goal, at the bottom of the sidebar on
- * every page; live while a timer runs. A bar when the sidebar is expanded, a
- * ring with the percent when it's collapsed. Hidden when no goal is set.
+ * A period's earnings against its goal (today's against the daily goal, this
+ * week's against the weekly one), at the bottom of the sidebar on every page
+ * and on Home; live while a timer runs. A bar when the sidebar is expanded, a
+ * ring with the percent when it's collapsed. Hidden when that goal isn't set.
  */
 
 import { Box, CircularProgress, LinearProgress, Tooltip, Typography } from '@mui/material';
-import { DailyGoalProgressData } from '../../hooks/useDailyGoalProgressMonitor';
+import { GoalProgressData } from '../../hooks/useGoalProgressMonitor';
 import { formatCurrency } from '../../utils/formatters';
+import { GOAL_PERIOD_WORDS, GoalPeriod } from '../../utils/goalPeriods';
 
 interface GoalProgressProps {
-  progress: DailyGoalProgressData;
+  progress: GoalProgressData;
+  period: GoalPeriod;
   collapsed?: boolean;
 }
 
-export function GoalProgress({ progress, collapsed = false }: GoalProgressProps) {
+/** "Today's goal", "This week's goal" */
+const GOAL_NAMES: Record<GoalPeriod, string> = { day: "Today's goal", week: "This week's goal" };
+
+export function GoalProgress({ progress, period, collapsed = false }: GoalProgressProps) {
   if (!progress.enabled) return null;
 
   const percent = Math.max(0, progress.percent);
@@ -24,7 +30,7 @@ export function GoalProgress({ progress, collapsed = false }: GoalProgressProps)
   const reached = percent >= 100;
   const color = reached ? 'success' : 'primary';
   const summary = `${formatCurrency(progress.earned, progress.currency)} of ${formatCurrency(progress.target, progress.currency)}`;
-  const label = `Today's goal: ${summary} (${Math.floor(percent)}%)`;
+  const label = `${GOAL_NAMES[period]}: ${summary} (${Math.floor(percent)}%)`;
 
   if (collapsed) {
     return (
@@ -60,7 +66,7 @@ export function GoalProgress({ progress, collapsed = false }: GoalProgressProps)
     <Box aria-label={label} role="group">
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', mb: 0.75 }}>
         <Typography variant="caption" color="text.secondary">
-          Today
+          {GOAL_PERIOD_WORDS[period].Now}
         </Typography>
         <Typography variant="caption" color={reached ? 'success.main' : 'text.secondary'}>
           {Math.floor(percent)}%

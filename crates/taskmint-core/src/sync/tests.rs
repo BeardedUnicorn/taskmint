@@ -432,29 +432,30 @@ fn records_changed_on_both_sides_merge_item_by_item_and_a_change_beats_a_removal
 }
 
 #[test]
-fn the_goal_history_merges_by_day() {
-    let mut workspace = linked();
-    workspace.records.insert(
-        "dailyGoalAchievements".into(),
-        json!([{ "date": "d1", "id": "x" }]),
-    );
-    agree(&mut workspace);
-    workspace.records.insert(
-        "dailyGoalAchievements".into(),
-        json!([{ "date": "d1", "id": "y" }]),
-    );
-    apply_incoming(
-        &mut workspace,
-        vec![incoming(
-            "record~dailyGoalAchievements",
-            Some(r#"[{"date":"d1","id":"x"},{"date":"d2","id":"z"}]"#.into()),
-        )],
-        None,
-    );
-    assert_eq!(
-        workspace.records["dailyGoalAchievements"],
-        json!([{ "date": "d1", "id": "y" }, { "date": "d2", "id": "z" }])
-    );
+fn the_goal_histories_merge_by_day() {
+    for key in ["dailyGoalAchievements", "weeklyGoalAchievements"] {
+        let mut workspace = linked();
+        workspace
+            .records
+            .insert(key.into(), json!([{ "date": "d1", "id": "x" }]));
+        agree(&mut workspace);
+        workspace
+            .records
+            .insert(key.into(), json!([{ "date": "d1", "id": "y" }]));
+        apply_incoming(
+            &mut workspace,
+            vec![incoming(
+                &format!("record~{key}"),
+                Some(r#"[{"date":"d1","id":"x"},{"date":"d2","id":"z"}]"#.into()),
+            )],
+            None,
+        );
+        assert_eq!(
+            workspace.records[key],
+            json!([{ "date": "d1", "id": "y" }, { "date": "d2", "id": "z" }]),
+            "{key}"
+        );
+    }
 }
 
 #[test]
