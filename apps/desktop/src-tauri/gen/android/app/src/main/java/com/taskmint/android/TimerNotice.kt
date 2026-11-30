@@ -94,13 +94,16 @@ data class TimerNotice(
  * service's notification down with its process), it's back at the next
  * draw.
  *
- * Pause, Resume and Stop act in the background, without opening TaskMint,
- * while the notification is the phone's own timer's (WidgetAction); over a
- * timer another device started they open TaskMint, as a tap and Switch task
- * always do: with the notification plugin's extras, which say what was
- * pressed (MainActivity.keepLaunch), as a reminder's tap does. The intent
- * has an action of its own: the plugin takes down the notification of any
- * ACTION_MAIN intent with those extras, and this one stays up.
+ * Pause, Resume and Stop act in the background, without opening TaskMint
+ * (WidgetAction): on the phone's own timer at once, and on a timer another
+ * device started once the phone has read the cloud (TimerSync, while the
+ * phone syncs with an account: the button says "Pausing…" meanwhile).
+ * Without an account they open TaskMint for another device's timer, as a
+ * tap and Switch task always do: with the notification plugin's extras,
+ * which say what was pressed (MainActivity.keepLaunch), as a reminder's tap
+ * does. The intent has an action of its own: the plugin takes down the
+ * notification of any ACTION_MAIN intent with those extras, and this one
+ * stays up.
  *
  * With TaskMint closed, [WidgetSync] shows the timer another device started
  * (`setRemote`), from the figures that device published. The shell knows
@@ -136,7 +139,7 @@ object TimerNotices {
   private const val STOP = "stop"
 
   /** The leaf's tint, as os.rs `routed` gives the plugin's notifications. */
-  private val ICON_COLOR = Color.parseColor("#65D6A1")
+  val ICON_COLOR = Color.parseColor("#65D6A1")
 
   /** The "Running timer" channel before Android 16, and from it (see [channel]). */
   private const val QUIET_CHANNEL = "timer"
@@ -371,18 +374,22 @@ object TimerNotices {
 
   /**
    * The buttons, in order: each one's words and what pressing it does.
-   * Pause, Resume and Stop act here in the background while this is the
-   * phone's own timer (not one from another device's published figures,
-   * which the phone's data may not have); Switch task opens TaskMint.
+   * Pause, Resume and Stop act in the background while this is the phone's
+   * own timer, or the phone syncs with an account (another device's timer
+   * is read from the cloud first: TimerSync), and say what they're doing
+   * meanwhile ("Pausing…"); Switch task opens TaskMint.
    */
   private fun buttons(context: Context, notice: TimerNotice): List<Pair<String, PendingIntent>> {
     val own = !saved(context).getBoolean(REMOTE, false) && Widgets.snapshot(context)?.optBoolean(Widgets.OWN) == true
-    val act = { action: String -> if (own) TimerButtons.pending(context, action) else press(context, action) }
+    val here = own || WidgetSync.linked(context)
+    val act = { action: String -> if (here) TimerButtons.pending(context, action) else press(context, action) }
+    val pressing = TimerSync.pressing(context)
+    val words = { action: String, label: Int, doing: Int -> context.getString(if (pressing == action) doing else label) }
     return listOf(
-      if (notice.running) context.getString(R.string.timer_notice_pause) to act(PAUSE)
-      else context.getString(R.string.timer_notice_resume) to act(RESUME),
+      if (notice.running) words(PAUSE, R.string.timer_notice_pause, R.string.timer_notice_pausing) to act(PAUSE)
+      else words(RESUME, R.string.timer_notice_resume, R.string.timer_notice_resuming) to act(RESUME),
       context.getString(R.string.timer_notice_switch) to press(context, SWITCH),
-      context.getString(R.string.timer_notice_stop) to act(STOP),
+      words(STOP, R.string.timer_notice_stop, R.string.timer_notice_stopping) to act(STOP),
     )
   }
 

@@ -26,12 +26,14 @@ class TodayWidget : TaskMintWidget() {
  * shows what the day comes to, as the timer's notification does, not how
  * long the one timer has run.
  *
- * Its button acts in the background, without opening TaskMint, while the
- * figures are the phone's own (WidgetAction): Pause and Resume the timer
- * shown, Start the task used last (the snapshot's `start`, which the idle
- * card names). Over another device's figures of a timer the phone's data may
- * not have, or with no task to start, it opens TaskMint: to pause or resume
- * there, or to choose a task.
+ * Its button acts in the background, without opening TaskMint
+ * (WidgetAction): Pause and Resume the timer shown, Start the task used last
+ * (the snapshot's `start`, which the idle card names). Over another device's
+ * figures, of a timer the phone's data may not have, Pause and Resume read
+ * the cloud first while the phone syncs with an account (TimerSync), and
+ * the button says what it's doing meanwhile ("Pausing…"); without an
+ * account they open TaskMint, to pause or resume there. With no task to
+ * start, Start opens TaskMint to choose one.
  */
 object TodayViews : WidgetKind {
   override val provider = TodayWidget::class.java
@@ -56,11 +58,11 @@ object TodayViews : WidgetKind {
   /** Without the timer: the picker's picture would keep a clock running long after the timer stopped. */
   override fun previewOf(snapshot: JSONObject): JSONObject = JSONObject(snapshot.toString()).put("timer", JSONObject.NULL)
 
-  /** What the timer's button does: its words, icon, action and spoken name. */
-  private enum class Action(val label: Int, val icon: Int, val launch: String, val description: Int) {
-    START(R.string.widget_start, R.drawable.ic_widget_play, "start-work", R.string.widget_start_description),
-    PAUSE(R.string.widget_pause, R.drawable.ic_widget_pause, "pause", R.string.widget_pause_description),
-    RESUME(R.string.widget_resume, R.drawable.ic_widget_play, "resume", R.string.widget_resume_description),
+  /** What the timer's button does: its words (and while a press is on its way), icon, action and spoken name. */
+  private enum class Action(val label: Int, val doing: Int, val icon: Int, val launch: String, val description: Int) {
+    START(R.string.widget_start, R.string.widget_starting, R.drawable.ic_widget_play, "start-work", R.string.widget_start_description),
+    PAUSE(R.string.widget_pause, R.string.widget_pausing, R.drawable.ic_widget_pause, TimerButtons.PAUSE, R.string.widget_pause_description),
+    RESUME(R.string.widget_resume, R.string.widget_resuming, R.drawable.ic_widget_play, TimerButtons.RESUME, R.string.widget_resume_description),
   }
 
   override fun views(context: Context, snapshot: JSONObject?, fit: Fit, id: Int, scroll: Int?): RemoteViews {
@@ -136,13 +138,14 @@ object TodayViews : WidgetKind {
     val press =
       when {
         startTask != null -> TimerButtons.pending(context, TimerButtons.start(startTask.getString("taskId")))
-        own && timer != null -> TimerButtons.pending(context, action.launch)
+        timer != null && (own || WidgetSync.linked(context)) -> TimerButtons.pending(context, action.launch)
         else -> Launch.pending(context, action.launch)
       }
     val spoken =
       startTask?.let { context.getString(R.string.widget_start_task_description, it.getString("task")) }
         ?: context.getString(action.description)
-    button(context, views, action, press, spoken, iconOnly = oneRow || !fit.roomy)
+    val doing = timer != null && TimerSync.pressing(context) == action.launch
+    button(context, views, action, press, spoken, iconOnly = oneRow || !fit.roomy, doing = doing)
 
     if (countingFrom != null) {
       // The clock is today's time: counting from where the page says it
@@ -251,8 +254,9 @@ object TodayViews : WidgetKind {
     press: android.app.PendingIntent,
     spoken: String,
     iconOnly: Boolean,
+    doing: Boolean,
   ) {
-    views.setTextViewText(R.id.timer_button, context.getString(action.label))
+    views.setTextViewText(R.id.timer_button, context.getString(if (doing) action.doing else action.label))
     views.setContentDescription(R.id.timer_button, spoken)
     views.setTextViewCompoundDrawablesRelative(R.id.timer_button, action.icon, 0, 0, 0)
     views.setOnClickPendingIntent(R.id.timer_button, press)
