@@ -70,6 +70,12 @@ function dayOffset(offset: number): string {
   return formatDateString(new Date(t.getFullYear(), t.getMonth(), t.getDate() + offset));
 }
 
+/** The instant `hour`:00 local on today + offset days, whatever time the test runs. */
+function localAt(offset: number, hour: number): Date {
+  const t = new Date();
+  return new Date(t.getFullYear(), t.getMonth(), t.getDate() + offset, hour, 0);
+}
+
 function stoppedSessionOn(offset: number, taskId: string, hours: number): TaskSession {
   const t = new Date();
   const start = new Date(t.getFullYear(), t.getMonth(), t.getDate() + offset, 9, 0);
@@ -126,12 +132,15 @@ describe('PayoutsPage', () => {
         ],
       });
       mockWorkLogsReturn.entries = [
-        // Released after the withdrawal (its report time + 7 days), not yet reported again
+        // Released after the withdrawal (its report time + 7 days), not yet reported again.
+        // Reported that evening, after the day's tracked timer (9 to 10 AM), so the import
+        // covers it; a report clock-relative to now came before 9 AM in an early-morning
+        // run, and the timer then counted as estimated work on top (~$410).
         createMockWorkLogEntry({
           id: 'since',
           status: 'Pending Approval',
           workDay: dayOffset(-8),
-          createdAt: new Date(Date.now() - 8 * 86_400_000 + 3_600_000).toISOString(),
+          createdAt: localAt(-8, 18).toISOString(),
           updatedAt: new Date(Date.now() - 3 * 86_400_000).toISOString(),
           amountCents: 40000,
         }),
