@@ -318,8 +318,8 @@ describe('the weekly goal', () => {
     expect(mockNotify).toHaveBeenCalledWith({
       category: 'weeklyGoal',
       severity: 'success',
-      title: 'Halfway to your weekly goal!',
-      message: "You've earned $300.00 of your $500.00 weekly target. Keep up the great work!",
+      title: "Halfway to this week's goal",
+      message: '$300.00 of $500.00 earned.',
     });
     expect(result.current.goals.currentGoal?.lastNotificationDate).toBe(sunday);
     await waitFor(() => expect(result.current.goals.achievements).toHaveLength(1));
@@ -350,16 +350,16 @@ describe('nextGoalMilestone', () => {
     expect(nextGoalMilestone(at(55), 0)?.tier).toBe(50);
     expect(nextGoalMilestone(at(60), 50)).toBeNull();
     expect(nextGoalMilestone(at(80), 50)?.tier).toBe(75);
-    expect(nextGoalMilestone(at(100), 75)?.title).toBe('Goal Achieved!');
+    expect(nextGoalMilestone(at(100), 75)?.title).toBe("Today's goal reached");
     expect(nextGoalMilestone(at(110), 100)).toBeNull();
-    expect(nextGoalMilestone(at(130), 100)?.title).toBe('Goal CRUSHED!');
+    expect(nextGoalMilestone(at(130), 100)?.title).toBe("Past today's goal");
     expect(nextGoalMilestone(at(200), EXCEEDED_TIER)).toBeNull();
   });
 
-  it('sends only the highest tier on a jump, and "achieved" alone past 125%', () => {
+  it('sends only the highest tier on a jump, and "reached" alone past 125%', () => {
     expect(nextGoalMilestone(at(90), 0)?.tier).toBe(75);
     const jump = nextGoalMilestone(at(140), 0);
-    expect(jump?.title).toBe('Goal Achieved!');
+    expect(jump?.title).toBe("Today's goal reached");
     expect(jump?.tier).toBe(EXCEEDED_TIER);
   });
 
@@ -368,23 +368,27 @@ describe('nextGoalMilestone', () => {
   });
 
   it("says the weekly goal's milestones are the week's", () => {
-    expect(nextGoalMilestone(at(55), 0, 'week')?.title).toBe('Halfway to your weekly goal!');
+    expect(nextGoalMilestone(at(55), 0, 'week')).toMatchObject({
+      title: "Halfway to this week's goal",
+      body: '$55.00 of $100.00 earned.',
+    });
     expect(nextGoalMilestone(at(80), 50, 'week')).toMatchObject({
-      title: "You're 75% there this week!",
-      body: "You've earned $80.00 of your $100.00 weekly target. Almost at your goal!",
+      title: "75% of this week's goal",
+      body: '$80.00 of $100.00 earned, $20.00 to go.',
     });
     expect(nextGoalMilestone(at(100), 75, 'week')).toMatchObject({
-      title: 'Weekly Goal Achieved!',
-      body: "Fantastic job! You've reached your weekly target of $100.00!",
+      title: "This week's goal reached",
+      body: '$100.00 earned.',
     });
     expect(nextGoalMilestone(at(130), 100, 'week')).toMatchObject({
-      title: 'Weekly Goal CRUSHED!',
-      body: "Amazing! You've exceeded your weekly target by $30.00. You're on fire this week!",
+      title: "Past this week's goal",
+      body: '$130.00 earned, $30.00 over.',
     });
-    // The daily goal's say what they always did
-    expect(nextGoalMilestone(at(130), 100)?.body).toBe(
-      "Amazing! You've exceeded your daily target by $30.00. You're on fire today!"
-    );
+    // The daily goal's say today
+    expect(nextGoalMilestone(at(130), 100)).toMatchObject({
+      title: "Past today's goal",
+      body: '$130.00 earned, $30.00 over.',
+    });
   });
 
   it("formats amounts in the goal's currency", () => {
@@ -479,8 +483,8 @@ describe('goal notifications', () => {
     expect(notify).toHaveBeenCalledWith({
       category: 'goal',
       severity: 'success',
-      title: 'Halfway to your goal!',
-      message: expect.stringContaining('$60.00 of your $100.00'),
+      title: "Halfway to today's goal",
+      message: '$60.00 of $100.00 earned.',
     });
 
     // New session data before the sent tier is saved

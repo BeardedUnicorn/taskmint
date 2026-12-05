@@ -82,9 +82,7 @@ export function buildDailySummary({
 
   const currency = goal?.currency ?? 'USD';
   const earned = earningsOnDate(sessions, tasks, date, nowMs);
-  const parts = [
-    `${formatCurrency(earned, currency)} earned across ${taskIds.size} task${taskIds.size === 1 ? '' : 's'}`,
-  ];
+  const parts = [`${taskIds.size} task${taskIds.size === 1 ? '' : 's'}`];
   if (goalOn(goal)) {
     const percent = Math.round((earned / goal.targetAmount) * 100);
     parts.push(`${percent}% of your ${formatCurrency(goal.targetAmount, currency)} daily goal`);
@@ -96,7 +94,10 @@ export function buildDailySummary({
   }
   if (hasRunningTimer(sessions)) parts.push('a timer is still running');
 
-  return { title: `Today: ${trackedText(trackedMs)} tracked`, message: parts.join(' · ') };
+  return {
+    title: `Today: ${trackedText(trackedMs)} · ${formatCurrency(earned, currency)}`,
+    message: parts.join(' · '),
+  };
 }
 
 /**

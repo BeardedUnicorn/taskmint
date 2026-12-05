@@ -33,7 +33,10 @@ describe('createFakeBackend', () => {
     ).resolves.toMatchObject({ success: true });
     await expect(backend.platform.folderBackups.list('/b')).resolves.toEqual([]);
     await expect(backend.platform.folderBackups.read('/b', 'backup.json')).resolves.toBe('{}');
-    await expect(backend.platform.tray.setWithdrawalLabel('Withdrawal open')).resolves.toBeUndefined();
+    await expect(
+      backend.platform.tray.setWithdrawal({ title: 'Withdrawal Open', detail: '$1.00 available' })
+    ).resolves.toBeUndefined();
+    await expect(backend.platform.tray.setToday({} as never)).resolves.toBeUndefined();
     expect(backend.platform.systemBars.setTheme('dark')).toBeUndefined();
     expect(backend.platform.splashScreen.hide()).toBeUndefined();
     expect(backend.platform.backButton.leaveApp()).toBeUndefined();

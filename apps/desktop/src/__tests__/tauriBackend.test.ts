@@ -3,6 +3,7 @@ import { onBackButtonPress } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type Event } from '@tauri-apps/api/event';
 import { CORE_ERRORS } from '@taskmint/contracts';
+import type { TrayToday } from '@taskmint/client/backend';
 import { createTauriBackend } from '../tauriBackend';
 
 const { EXPORT_CANCELLED, IMPORT_CANCELLED } = CORE_ERRORS;
@@ -219,13 +220,17 @@ describe('createTauriBackend', () => {
     });
   });
 
-  it("sets and clears the tray's withdrawal line", async () => {
-    await platform.tray!.setWithdrawalLabel('Withdrawal open · $10.00 available');
-    await platform.tray!.setWithdrawalLabel(null);
+  it('sends the tray its figures and its withdrawal row', async () => {
+    const line = { title: 'Withdrawal Open', detail: '$10.00 available' };
+    const today = { day: '2026-11-10', money: '$45' } as unknown as TrayToday;
+    await platform.tray!.setToday(today);
+    await platform.tray!.setWithdrawal(line);
+    await platform.tray!.setWithdrawal(null);
 
     expect(dispatched()).toEqual([
-      ['set_tray_withdrawal', { label: 'Withdrawal open · $10.00 available' }],
-      ['set_tray_withdrawal', { label: null }],
+      ['set_tray_today', { today }],
+      ['set_tray_withdrawal', { withdrawal: line }],
+      ['set_tray_withdrawal', { withdrawal: null }],
     ]);
   });
 

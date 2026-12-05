@@ -230,8 +230,8 @@ export function NotificationSettingsSection() {
     notify({
       category: 'test',
       severity: 'info',
-      title: 'TaskMint',
-      message: 'Notifications are working.',
+      title: 'Notifications are on',
+      message: 'This is how TaskMint lets you know.',
       history: false,
     });
   };

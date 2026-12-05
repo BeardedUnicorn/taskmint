@@ -148,7 +148,8 @@ const desktopOnly: Omit<Platform, 'files' | 'notifications'> = {
     resolve: choice => command<void>('resolve_idle_pause', { choice }),
   },
   tray: {
-    setWithdrawalLabel: label => command<void>('set_tray_withdrawal', { label }),
+    setToday: today => command<void>('set_tray_today', { today }),
+    setWithdrawal: withdrawal => command<void>('set_tray_withdrawal', { withdrawal }),
   },
   folderBackups: {
     defaultFolder: () => command<string>('default_backup_dir'),

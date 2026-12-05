@@ -220,7 +220,9 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
 
       if (decision.desktop) {
         const shownInWindow = decision.toast;
-        void deliverDesktop(decision.desktop, options.title ?? 'TaskMint', options.message).then(shown => {
+        // The banner already names TaskMint: an untitled one says what it is
+        const title = options.title ?? (options.severity === 'error' ? 'Something went wrong' : 'TaskMint');
+        void deliverDesktop(decision.desktop, title, options.message).then(shown => {
           // The OS didn't show it (no permission, or a category turned off): say it here
           if (!shown && !shownInWindow) store.add(toastInput);
         });

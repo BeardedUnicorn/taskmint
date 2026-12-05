@@ -3,12 +3,13 @@
 
 use std::time::Duration;
 
-/// How often the tray re-reads the live timer. Its menu and tooltip show
-/// minutes, so they change about once a minute while a timer runs.
+/// How often the tray re-reads the data. While a timer runs, the menu's
+/// figures count by the cent and the title beside the icon by the minute
+/// and the dollar.
 pub const TRAY_STATUS_UPDATE_INTERVAL: Duration = Duration::from_secs(1);
-/// Shown in the tray tooltip.
+/// The tray tooltip with nothing live.
 pub const TRAY_TOOLTIP_APP_NAME: &str = "TaskMint";
-/// Most tasks listed in the tray's Start submenu.
+/// Most tasks the tray lists to start.
 pub const TRAY_MAX_RECENT_TASKS: usize = 5;
 /// Longest task name the menu bar's Timer items show before cutting it short.
 pub const APP_MENU_MAX_TASK_NAME: usize = 32;

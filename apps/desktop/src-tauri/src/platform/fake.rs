@@ -8,7 +8,7 @@ use super::{
 };
 use crate::app_menu::model::{Action, AppMenu};
 use crate::timer_notice::TimerNotice;
-use crate::tray::model::{TrayMenu, TrayStatus};
+use crate::tray::model::{TrayMenu, TrayStatus, TrayText};
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
@@ -38,7 +38,9 @@ pub struct Recorded {
     pub opened: Vec<PathBuf>,
     pub opened_urls: Vec<String>,
     pub windows_shown: usize,
+    /// The tray menus built, and each in-place update to one.
     pub menus: Vec<TrayMenu>,
+    pub tray_updates: Vec<Vec<TrayText>>,
     pub statuses: Vec<TrayStatus>,
     /// The menu bars put up, and each in-place update to one.
     pub app_menus: Vec<AppMenu>,
@@ -263,6 +265,12 @@ impl Platform for FakePlatform {
     fn render_tray(&self, menu: &TrayMenu) -> Result<(), String> {
         self.check("tray")?;
         self.recorded().menus.push(menu.clone());
+        Ok(())
+    }
+
+    fn update_tray(&self, changes: &[TrayText]) -> Result<(), String> {
+        self.check("tray")?;
+        self.recorded().tray_updates.push(changes.to_vec());
         Ok(())
     }
 

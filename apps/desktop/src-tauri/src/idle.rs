@@ -103,10 +103,10 @@ fn apply_pause(
     notifications::post(
         state,
         NotificationKind::IdlePause,
-        "Timer paused",
+        &format!("{} paused while you were away", task_name),
         &format!(
-            "{} — no activity since {}. The away time isn't counted unless you keep it.",
-            task_name, since
+            "No activity since {}. The time away isn't counted unless you keep it.",
+            since
         ),
         Origin::Backend,
     );
@@ -165,10 +165,9 @@ fn apply_long_run(state: &AppState, long_run: LongRun) {
     notifications::post(
         state,
         NotificationKind::LongRun,
-        "Still working?",
+        &format!("Still working on {}?", long_run.task_name),
         &format!(
-            "{}'s timer has been running for {}.",
-            long_run.task_name,
+            "Its timer has been running for {}.",
             crate::utils::format_duration_words(long_run.run_ms)
         ),
         Origin::Backend,
@@ -295,7 +294,11 @@ mod tests {
             pause.idle_since,
             crate::testing::start() + chrono::Duration::minutes(10)
         );
-        assert_eq!(f.platform.recorded().notifications[0].title, "Timer paused");
+        let notification = f.platform.recorded().notifications[0].clone();
+        assert_eq!(notification.title, "Writing paused while you were away");
+        assert!(notification
+            .body
+            .ends_with(". The time away isn't counted unless you keep it."));
         assert_eq!(
             f.platform.event_names()[1..],
             ["timer-instance-paused", "notification-posted"]
@@ -409,9 +412,10 @@ mod tests {
 
         let notifications = &f.platform.recorded().notifications;
         assert_eq!(notifications.len(), 1);
+        assert_eq!(notifications[0].title, "Still working on Writing?");
         assert_eq!(
             notifications[0].body,
-            "Writing's timer has been running for 2h 0m."
+            "Its timer has been running for 2h 0m."
         );
     }
 

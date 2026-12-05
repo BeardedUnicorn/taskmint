@@ -253,7 +253,8 @@ cd apps/desktop/src-tauri/icons && rm -rf android ios Square*Logo.png StoreLogo.
 ```
 
 The menu-bar icon (`src-tauri/icons/tray-template.png`, a black leaf on
-transparent that macOS tints) and the images in `packages/client/public/` and
+transparent that macOS tints, 36 px with the leaf 32 px across: 16 pt in the
+menu bar's 18 pt, as tall as the system's own symbols) and the images in `packages/client/public/` and
 `apps/extension/icons/` are made from the same masters, and so is Android's
 launch screen ([Android](#android)).
 
