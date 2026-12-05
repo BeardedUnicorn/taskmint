@@ -136,8 +136,14 @@ export interface TrayLine {
   detail: string;
 }
 
-/** Today's and this week's figures for the tray: the widgets' (`WidgetSnapshot['today']`), with their day. */
-export type TrayToday = WidgetSnapshot['today'] & Pick<WidgetSnapshot, 'day'>;
+/**
+ * Today's and this week's figures for the tray: the widgets'
+ * (`WidgetSnapshot['today']`), with their day, and the live timer's session's
+ * (`timer.session`, with the timer's day; null with no live timer). Past the
+ * timer's day the title beside the icon shows the session's.
+ */
+export type TrayToday = WidgetSnapshot['today'] &
+  Pick<WidgetSnapshot, 'day'> & { session: (WidgetCount & { day: string }) | null };
 
 /** The system tray: the menu bar's item and its menu (desktop). */
 export interface TrayPlatform {
@@ -217,37 +223,44 @@ export interface AppShortcutsPlatform {
  * widget reads its own part (Today: `today` and `timer`; Payouts; the
  * Calendar's `agenda`; the This week chart's `week`).
  */
+/**
+ * Time and money as the phone shows them: standing still, or growing with a
+ * running timer, which the phone (and the menu bar) count up on their own.
+ */
+export interface WidgetCount {
+  /** "~$45": an estimate is marked. */
+  money: string;
+  time: string;
+  /**
+   * While they count: when the time would have started had it never stopped
+   * (the phone's widget and timer notification count from it). Null while the
+   * time stands still.
+   */
+  countingFromMs: number | null;
+  /** The time while it stands still; null while it counts. */
+  timeMs: number | null;
+  /**
+   * While a running timer grows the money: it's `baseCents + perHourCents ×
+   * (now − fromMs) / an hour`, so the phone keeps it up with TaskMint closed.
+   * Null while the money stands still (`money` is it).
+   */
+  earning: { baseCents: number; perHourCents: number; fromMs: number } | null;
+  /**
+   * The money in cents while it stands still; null while it grows (`earning`
+   * has it then). With it, a phone whose own button starts or resumes a timer
+   * works out `earning` itself.
+   */
+  moneyCents: number | null;
+}
+
 export interface WidgetSnapshot {
   /** The widgets read only this version: an older snapshot shows "Open TaskMint…" until a new one comes. */
   version: 2;
   updatedAtMs: number;
   /** The local day (YYYY-MM-DD) the figures are for: once it's past, Today says "Yesterday" or the date. */
   day: string;
-  today: {
-    /** "~$45": an estimate is marked. */
-    money: string;
-    time: string;
-    /**
-     * While a timer begun today runs: when today's time would have started
-     * had it never stopped (the phone's widget and timer notification count
-     * from it). Null while today's time stands still.
-     */
-    countingFromMs: number | null;
-    /** Today's time while it stands still; null while it counts. */
-    timeMs: number | null;
-    /**
-     * While a timer begun today runs and today's money grows with it: the
-     * money is `baseCents + perHourCents × (now − fromMs) / an hour`, so the
-     * phone keeps it up with TaskMint closed. Null while the money stands
-     * still (`money` is it).
-     */
-    earning: { baseCents: number; perHourCents: number; fromMs: number } | null;
-    /**
-     * Today's money in cents while it stands still; null while it grows
-     * (`earning` has it then). With it, a phone whose own button starts or
-     * resumes a timer works out `earning` itself.
-     */
-    moneyCents: number | null;
+  /** Today's time and money (they count while a timer begun today runs). */
+  today: WidgetCount & {
     goalPercent: number | null;
     /**
      * This week's money and time, as Home has them (a tall widget shows
@@ -267,6 +280,19 @@ export interface WidgetSnapshot {
      * site's). For a phone's own Resume button.
      */
     perHourCents: number | null;
+    /**
+     * The local day (YYYY-MM-DD) the timer's time belongs to: the day it
+     * began. Once that isn't the reader's today (the timer ran past
+     * midnight), the phone and the menu bar show `session` instead of today.
+     */
+    day: string;
+    /**
+     * The timer's session's time and money, as Home's "This session" has
+     * them (counting while the timer runs). `perHourCents` is what they grow
+     * by an hour while it runs, at its rate; null with no rate. (An older
+     * TaskMint's snapshot has neither this nor `day`.)
+     */
+    session: WidgetCount & { perHourCents: number | null };
   } | null;
   /**
    * The task a phone's Start button begins: the one used most recently, of

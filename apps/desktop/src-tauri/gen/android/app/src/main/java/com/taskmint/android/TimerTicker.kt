@@ -106,7 +106,7 @@ class TimerTicker : Service() {
         if (TimerNotices.tick(this)) {
           Widgets.tickMoney(this)
           val now = System.currentTimeMillis()
-          val from = Widgets.snapshot(this)?.let(WidgetFigures::tickFrom) ?: now
+          val from = Widgets.snapshot(this)?.let { WidgetFigures.tickFrom(it, Widgets.today()) } ?: now
           WidgetFigures.nextTickAt(from, now) - now
         } else {
           null

@@ -1,12 +1,14 @@
 /**
  * The Today widget's part of the snapshot: today's money and time as Home
  * has them, the daily goal, this week's totals (a tall widget shows them),
- * and the live timer's task. The phone shows the task with today's time and
- * money (the widget and the running timer's notification), and counts both
- * on its own while the timer runs.
+ * and the live timer's task, day and session. The phone shows the task with
+ * today's time and money (the widget and the running timer's notification),
+ * and counts both on its own while the timer runs. Once the timer has run
+ * past midnight, today's are the new day's, so the phone (and the menu bar)
+ * show its session's time and money instead.
  */
 
-import type { WidgetSnapshot } from '../backend/types';
+import type { WidgetCount, WidgetSnapshot } from '../backend/types';
 import type { CalendarWeek } from '../components/pages/calendar/calendarMonth';
 import { periodTotals } from '../components/pages/home/homeTotals';
 import type { GoalProgressData } from '../hooks/useGoalProgressMonitor';
@@ -20,6 +22,7 @@ import { lastUsedByTask } from '../utils/taskOrdering';
 import {
   getInstanceDateString,
   getInstanceElapsedMs,
+  getSessionElapsedMs,
   instanceTaskId,
   instanceTaskName,
   mostRecentlyPaused,
@@ -104,6 +107,43 @@ function growthPerHour(
   return grows ? Math.round(rate * 100) : null;
 }
 
+/**
+ * The live timer's session's time and money, as Home's "This session" has
+ * them, in terms that stay put while the timer runs: what the session's other
+ * timers came to, the timer's rate, and where the time counts from. (A
+ * session runs one timer at a time, so only the live one grows.)
+ */
+function sessionCount(
+  live: Live,
+  tasks: Task[],
+  nowMs: number,
+  fromMs: number
+): NonNullable<WidgetSnapshot['timer']>['session'] {
+  const { session } = live;
+  const rate = instanceRate(live.instance, session, tasks);
+  const timeMs = getSessionElapsedMs(session, nowMs);
+  let others = 0;
+  for (const instance of session.timerInstances) {
+    if (instance === live.instance) continue;
+    others += earningsForMs(getInstanceElapsedMs(instance, nowMs), instanceRate(instance, session, tasks));
+  }
+  const cents = Math.round((others + earningsForMs(getInstanceElapsedMs(live.instance, nowMs), rate)) * 100);
+  const perHourCents = rate > 0 ? Math.round(rate * 100) : null;
+  const running = live.instance.state === TimerState.running;
+  const earning: WidgetCount['earning'] =
+    running && perHourCents !== null ? { baseCents: Math.round(others * 100), perHourCents, fromMs } : null;
+  return {
+    // Tracked time's money is an estimate until the day's work log is in
+    money: widgetMoney(cents, true),
+    time: formatDurationCompact(timeMs),
+    countingFromMs: running ? nowMs - timeMs : null,
+    timeMs: running ? null : timeMs,
+    earning,
+    moneyCents: earning ? null : cents,
+    perHourCents,
+  };
+}
+
 /** The task used most recently, of those not archived: what a phone's Start button begins. */
 function startTask(
   payout: Pick<PayoutData, 'cells' | 'today' | 'nowMs'>,
@@ -153,12 +193,15 @@ export function todayWidget(
       new Date(live.instance.startTime).getTime(),
       live.session
     ),
+    day: getInstanceDateString(live.instance, live.session.date),
+    // Always sent, so a phone can switch to it at its own midnight
+    session: sessionCount(live, tasks, payout.nowMs, fromMs),
   };
 
   // A timer's whole time belongs to the day it started (getInstanceDateString),
   // so today's time and money count only while one begun today runs. They
   // then grow by the second, and where they count from stays put.
-  const counts = running && getInstanceDateString(live.instance, live.session.date) === payout.today;
+  const counts = timer !== null && running && timer.day === payout.today;
   const earning = counts ? earningOf(live, payout, sessions, tasks, totals.earnedCents, fromMs) : null;
 
   return {

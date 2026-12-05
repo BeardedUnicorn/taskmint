@@ -22,9 +22,12 @@
 
     <!-- Today -->
     <string name="widget_yesterday">Yesterday</string>
+    <!-- In Today's place once the running timer has gone past midnight: its session's figures -->
+    <string name="widget_session_label">This session</string>
     <string name="widget_goal_percent">%1$d%% of goal</string>
     <string name="widget_goal_short">%1$d%%</string>
     <string name="widget_time_today">%1$s today</string>
+    <string name="widget_time_session">%1$s this session</string>
     <string name="widget_of_goal">of goal</string>
     <!-- Under the week's figures (Today, tall) and its header (This week) -->
     <string name="widget_week_goal_percent">%1$d%% of weekly goal</string>
@@ -80,9 +83,13 @@
     <string name="timer_notice_earned_today">%1$s earned today</string>
     <!-- "3h 12m today · ~$45 earned" -->
     <string name="timer_notice_time_and_earned">%1$s today · %2$s earned</string>
+    <!-- Once the timer has gone past midnight: its session's figures, not today's -->
+    <string name="timer_notice_earned_session">%1$s earned this session</string>
+    <string name="timer_notice_session_time_and_earned">%1$s this session · %2$s earned</string>
     <!-- "Paused · 3h 12m today · ~$45 earned" -->
     <string name="timer_notice_paused_with">Paused · %1$s</string>
     <string name="timer_notice_today">Today</string>
+    <string name="timer_notice_session">This session</string>
     <string name="timer_notice_earned">Earned</string>
 
     <!-- TaskMint: a timer button's change, synced by the phone (TimerSync.kt):

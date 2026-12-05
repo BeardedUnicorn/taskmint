@@ -10,6 +10,7 @@ export type {
   Platform,
   SavedFile,
   TrayToday,
+  WidgetCount,
   WidgetSnapshot,
   WithdrawalNotice,
 } from './types';

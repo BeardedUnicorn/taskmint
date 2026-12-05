@@ -8,9 +8,9 @@ import { MAX_WIDGETS_JSON, PUBLISH_EVERY_MS, publishedWidgets, widgetsDue } from
 import { widgetSnapshot } from '../widgetSnapshot';
 import { MINUTE, NOW, TASKS, cell, working } from './widgetFixtures';
 
-const snapshot = (paused = false, cents = 4_550) =>
+const snapshot = (paused = false, cents = 4_550, nowMs = NOW) =>
   widgetSnapshot({
-    payout: createMockPayoutData({ nowMs: NOW, cells: [cell({ estimatedCents: cents, trackedMs: 133 * MINUTE })] }),
+    payout: createMockPayoutData({ nowMs, cells: [cell({ estimatedCents: cents, trackedMs: 133 * MINUTE })] }),
     goal: { enabled: true, percent: 45.5 },
     weeklyGoal: { enabled: false, percent: 0 },
     sessions: [working(paused)],
@@ -47,6 +47,10 @@ describe('widgetsDue', () => {
     const grown = snapshot(false, 4_700);
     expect(widgetsDue(mark, grown, NOW + PUBLISH_EVERY_MS - 1)).toBeNull();
     expect(widgetsDue(mark, grown, NOW + PUBLISH_EVERY_MS)).toMatchObject({ atMs: NOW + PUBLISH_EVERY_MS });
+    // The session's time and money grow with it too ("50m" → "1h 0m")
+    const later = snapshot(false, 4_550, NOW + 10 * MINUTE);
+    expect(later.timer?.session.time).not.toBe(snapshot().timer?.session.time);
+    expect(widgetsDue(mark, later, NOW + 10 * MINUTE)).toBeNull();
   });
 
   it('is due at once when the timer or the day changes, or nothing runs', () => {

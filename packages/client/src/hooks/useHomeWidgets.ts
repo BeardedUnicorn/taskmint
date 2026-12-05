@@ -60,12 +60,14 @@ export function useHomeWidgets(): void {
   }, [ready, snapshot]);
 
   // The desktop's menu bar shows today's figures as the widgets do (and
-  // counts a running timer's up itself between sends)
+  // counts a running timer's up itself between sends), and the session's
+  // once its timer has run past midnight
   useEffect(() => {
     if (!ready) return;
-    const { day, today } = JSON.parse(snapshot) as WidgetSnapshot;
+    const { day, today, timer } = JSON.parse(snapshot) as WidgetSnapshot;
+    const session = timer && { day: timer.day, ...timer.session };
     getBackend()
-      .platform.tray?.setToday({ day, ...today })
+      .platform.tray?.setToday({ day, ...today, session })
       .catch(error => console.warn("Failed to send the tray today's figures:", error));
   }, [ready, snapshot]);
 

@@ -203,30 +203,55 @@ impl TrayAction {
 /// the app's widget snapshot (widgets/todayWidget.ts), with its day. While
 /// a timer begun today runs they say how today's time and money grow, so
 /// the tray counts them up itself between sends (as the phone's widget
-/// does: WidgetFigures.kt).
+/// does: WidgetFigures.kt). With them, the live timer's session's.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrayToday {
     /// The local day (YYYY-MM-DD) they're for; another day's aren't shown.
     pub day: String,
-    /// Today's money as the app writes it: "~$45", whole dollars, an
-    /// estimate marked.
-    pub money: String,
-    /// While today's time grows: when it would have started had it never
-    /// stopped.
-    pub counting_from_ms: Option<f64>,
-    /// Today's time while it stands still.
-    pub time_ms: Option<f64>,
-    /// How today's money grows while a timer runs.
-    pub earning: Option<TrayEarning>,
-    /// Today's money in cents while it stands still.
-    pub money_cents: Option<f64>,
+    #[serde(flatten)]
+    pub count: TrayCount,
     /// Progress toward the daily goal in whole percents (none: no goal).
     pub goal_percent: Option<i64>,
     pub week: TrayWeek,
+    /// The live timer's session's time and money (none: no live timer, or
+    /// an older app's figures). Past the timer's day the title shows them.
+    #[serde(default)]
+    pub session: Option<Box<TraySession>>,
 }
 
-/// Today's money at a time `t`: `base_cents + per_hour_cents × (t − from_ms)`
+/// The live timer's session's time and money (the widget snapshot's
+/// `timer.session`), with the day its timer began. Once that day is over
+/// (the timer ran past midnight) they're the title's: today's would leave
+/// the timer out, its time being the day it began's.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TraySession {
+    pub day: String,
+    #[serde(flatten)]
+    pub count: TrayCount,
+}
+
+/// A time and money as the app writes them: standing still, or growing
+/// with a running timer (the widget snapshot's WidgetCount).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrayCount {
+    /// The money as the app writes it: "~$45", whole dollars, an estimate
+    /// marked.
+    pub money: String,
+    /// While the time grows: when it would have started had it never
+    /// stopped.
+    pub counting_from_ms: Option<f64>,
+    /// The time while it stands still.
+    pub time_ms: Option<f64>,
+    /// How the money grows while a timer runs.
+    pub earning: Option<TrayEarning>,
+    /// The money in cents while it stands still.
+    pub money_cents: Option<f64>,
+}
+
+/// The money at a time `t`: `base_cents + per_hour_cents × (t − from_ms)`
 /// an hour.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -246,7 +271,7 @@ pub struct TrayWeek {
     pub goal_percent: Option<i64>,
 }
 
-impl TrayToday {
+impl TrayCount {
     fn time_ms_at(&self, now_ms: f64) -> u64 {
         match self.counting_from_ms {
             Some(from) => (now_ms - from).max(0.0) as u64,
@@ -254,7 +279,7 @@ impl TrayToday {
         }
     }
 
-    /// Today's money at `now_ms`: "~$400" (`to_the_cent`: "~$400.73").
+    /// The money at `now_ms`: "~$400" (`to_the_cent`: "~$400.73").
     /// Money a running timer earns is an estimate until its work log is in.
     fn money_at(&self, now_ms: f64, to_the_cent: bool) -> String {
         match (&self.earning, self.money_cents) {
@@ -276,13 +301,20 @@ impl TrayToday {
             self.money_at(now_ms, false)
         )
     }
+}
+
+impl TrayToday {
+    /// Beside the icon: "3:12 · $400".
+    fn title_at(&self, now_ms: f64) -> String {
+        self.count.title_at(now_ms)
+    }
 
     /// Under "Today": "3h 12m · $400.73 · 100% of goal".
     fn detail_at(&self, now_ms: f64) -> String {
         let figures = format!(
             "{} · {}",
-            format_duration_words(self.time_ms_at(now_ms)),
-            self.money_at(now_ms, true)
+            format_duration_words(self.count.time_ms_at(now_ms)),
+            self.count.money_at(now_ms, true)
         );
         with_goal(figures, self.goal_percent)
     }
@@ -321,6 +353,8 @@ pub struct TraySnapshot {
     pub tasks: Vec<Task>,
     /// Today's figures, once the app has sent them for today.
     pub today: Option<TrayToday>,
+    /// The live timer's session's, once the timer has run past midnight.
+    pub session: Option<TrayCount>,
     /// The next withdrawal (the app sends it).
     pub withdrawal: Option<TrayLine>,
     /// When it was read: the figures are worked out for then.
@@ -343,6 +377,7 @@ impl TraySnapshot {
                 .cloned()
                 .collect(),
             today: None,
+            session: None,
             withdrawal: None,
             now,
         }
@@ -489,11 +524,12 @@ impl TraySnapshot {
                     live.task_name,
                     if live.is_paused { "paused" } else { "running" }
                 ),
-                // Today's time and money, the figures Home and the phone show
-                title: self
-                    .today
-                    .as_ref()
-                    .map(|today| today.title_at(self.now_ms())),
+                // Today's time and money, the figures Home and the phone
+                // show; the session's once its timer has run past midnight
+                title: match (&self.session, &self.today) {
+                    (Some(session), _) => Some(session.title_at(self.now_ms())),
+                    (None, today) => today.as_ref().map(|today| today.title_at(self.now_ms())),
+                },
                 dimmed: live.is_paused,
             },
             None => TrayStatus {
@@ -610,6 +646,7 @@ mod tests {
             idle_paused,
             tasks,
             today: None,
+            session: None,
             withdrawal: None,
             now: now(),
         }
@@ -621,31 +658,37 @@ mod tests {
     fn still_today() -> TrayToday {
         TrayToday {
             day: "2026-03-02".to_string(),
-            money: "$401".to_string(),
-            counting_from_ms: None,
-            time_ms: Some(TODAY_MS),
-            earning: None,
-            money_cents: Some(40_073.0),
+            count: TrayCount {
+                money: "$401".to_string(),
+                counting_from_ms: None,
+                time_ms: Some(TODAY_MS),
+                earning: None,
+                money_cents: Some(40_073.0),
+            },
             goal_percent: Some(100),
             week: TrayWeek {
                 money: "~$1,026".to_string(),
                 time: "21h 5m".to_string(),
                 goal_percent: Some(51),
             },
+            session: None,
         }
     }
 
     /// The same day so far, with a $125/h timer an hour in.
     fn growing_today() -> TrayToday {
         TrayToday {
-            counting_from_ms: Some(now_ms() - TODAY_MS),
-            time_ms: None,
-            earning: Some(TrayEarning {
-                base_cents: 28_073.0,
-                per_hour_cents: 12_500.0,
-                from_ms: now_ms() - HOUR_MS,
-            }),
-            money_cents: None,
+            count: TrayCount {
+                counting_from_ms: Some(now_ms() - TODAY_MS),
+                time_ms: None,
+                earning: Some(TrayEarning {
+                    base_cents: 28_073.0,
+                    per_hour_cents: 12_500.0,
+                    from_ms: now_ms() - HOUR_MS,
+                }),
+                money_cents: None,
+                ..still_today().count
+            },
             ..still_today()
         }
     }
@@ -890,11 +933,14 @@ mod tests {
         assert_eq!(today.title_at(later + 12_000.0), "3:13 · ~$408");
         // Before where it counts from (another clock): never less than the base
         let early = TrayToday {
-            counting_from_ms: Some(now_ms() + 1_000.0),
-            earning: Some(TrayEarning {
-                from_ms: now_ms() + 1_000.0,
-                ..today.earning.clone().unwrap()
-            }),
+            count: TrayCount {
+                counting_from_ms: Some(now_ms() + 1_000.0),
+                earning: Some(TrayEarning {
+                    from_ms: now_ms() + 1_000.0,
+                    ..today.count.earning.clone().unwrap()
+                }),
+                ..today.count.clone()
+            },
             ..today
         };
         assert_eq!(early.title_at(now_ms()), "0:00 · ~$281");
@@ -905,7 +951,10 @@ mod tests {
         let still = still_today();
         assert_eq!(still.title_at(now_ms()), "3:12 · $401");
         let estimate = TrayToday {
-            money: "~$401".to_string(),
+            count: TrayCount {
+                money: "~$401".to_string(),
+                ..still_today().count
+            },
             ..still_today()
         };
         assert_eq!(
@@ -914,11 +963,37 @@ mod tests {
         );
         // Without the cents, the app's own words
         let written = TrayToday {
-            money_cents: None,
-            time_ms: None,
+            count: TrayCount {
+                money_cents: None,
+                time_ms: None,
+                ..still_today().count
+            },
             ..still_today()
         };
         assert_eq!(written.title_at(now_ms()), "0:00 · $401");
+    }
+
+    #[test]
+    fn past_midnight_the_title_has_the_sessions_figures_and_the_row_todays() {
+        let mut running = snapshot(Some(live(false)), false, vec![]);
+        // The new day's: nothing yet
+        running.today = Some(TrayToday {
+            count: TrayCount {
+                money: "$0".to_string(),
+                time_ms: Some(0.0),
+                money_cents: Some(0.0),
+                ..still_today().count
+            },
+            goal_percent: None,
+            ..still_today()
+        });
+        // And the session's, begun yesterday, still counting
+        running.session = Some(growing_today().count);
+        assert_eq!(running.status().title, Some("3:12 · ~$406".to_string()));
+        assert!(labels(&running.menu().0).contains(&"open_today Today / 0m · $0.00".to_string()));
+        // Before the app has sent the new day's figures too
+        running.today = None;
+        assert_eq!(running.status().title, Some("3:12 · ~$406".to_string()));
     }
 
     #[test]
@@ -1107,9 +1182,35 @@ mod tests {
             "week": { "money": "~$1,026", "time": "21h 5m", "goalPercent": null }
         }))
         .unwrap();
-        assert_eq!(today.earning.unwrap().per_hour_cents, 12_500.0);
+        assert_eq!(today.count.earning.unwrap().per_hour_cents, 12_500.0);
         assert_eq!(today.goal_percent, Some(101));
         assert_eq!(today.week.goal_percent, None);
+        // An older app's, without the session
+        assert_eq!(today.session, None);
+        let with_session: TrayToday = serde_json::from_value(json!({
+            "day": "2026-03-03",
+            "money": "$0",
+            "countingFromMs": null,
+            "timeMs": 0,
+            "earning": null,
+            "moneyCents": 0,
+            "goalPercent": null,
+            "week": { "money": "~$1,026", "time": "21h 5m", "goalPercent": null },
+            "session": {
+                "day": "2026-03-02",
+                "money": "~$406",
+                "time": "3h 12m",
+                "countingFromMs": 1_772_455_680_000.5,
+                "timeMs": null,
+                "earning": { "baseCents": 28073, "perHourCents": 12500, "fromMs": 1_772_463_600_000_i64 },
+                "moneyCents": null,
+                "perHourCents": 12500
+            }
+        }))
+        .unwrap();
+        let session = with_session.session.unwrap();
+        assert_eq!(session.day, "2026-03-02");
+        assert_eq!(session.count.earning.unwrap().base_cents, 28_073.0);
         let line: TrayLine = serde_json::from_value(json!({
             "title": "Withdrawal Open", "detail": "$1,100.00 available"
         }))

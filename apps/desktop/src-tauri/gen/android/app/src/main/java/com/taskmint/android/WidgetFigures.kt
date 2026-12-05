@@ -55,10 +55,10 @@ object WidgetFigures {
   }
 
   /**
-   * Today's money in cents at `now`, as a running timer begun today earns
-   * it (the snapshot's `today.earning`: what the day comes to without that
-   * timer, its rate, and where its time counts from). Null when the money
-   * stands still.
+   * Today's money (or the session's) in cents at `now`, as a running timer
+   * earns it (the figures' `earning`: what they come to without that timer,
+   * its rate, and where its time counts from). Null when the money stands
+   * still.
    */
   fun earningCents(today: JSONObject, now: Long): Double? {
     val earning = today.optJSONObject("earning") ?: return null
@@ -84,25 +84,60 @@ object WidgetFigures {
     return moneyToTheCent(still, estimated = written?.startsWith("~") == true)
   }
 
+  // ----- Which figures are shown -----
+
+  /** Whose time and money the Today widget and the timer's notification show. */
+  enum class Kind {
+    /** Today's. */
+    TODAY,
+    /**
+     * The live timer's session's: the timer began on an earlier day (it ran
+     * past midnight), and a timer's whole time is its day's, so today's would
+     * leave it out.
+     */
+    SESSION,
+    /** Today's as they were on a day that has gone: named for it, and standing still. */
+    PAST,
+  }
+
+  /** The figures shown (as the snapshot's `today` has them, or `timer.session`) and whose they are. */
+  class Shown(val kind: Kind, val figures: JSONObject)
+
   /**
-   * Whether today's money grows as the clock does: the figures are
-   * `today`'s, a timer runs, and the page said how its money grows
-   * (`today.earning`: a timer begun today, on a task with a rate).
+   * What the phone shows on `today` (its day): the live timer's session's
+   * figures once the timer's day is before it, whatever day the snapshot is
+   * for; else the snapshot's `today`. Null when it has neither (an older
+   * snapshot without a session shows today's, as it did).
+   */
+  fun shown(snapshot: JSONObject?, today: String): Shown? {
+    val timer = snapshot?.optJSONObject("timer")
+    val session = timer?.optJSONObject("session")
+    val began = timer?.text("day")
+    if (session != null && began != null && began < today) return Shown(Kind.SESSION, session)
+    val figures = snapshot?.optJSONObject("today") ?: return null
+    return Shown(if (snapshot.optString("day") == today) Kind.TODAY else Kind.PAST, figures)
+  }
+
+  /**
+   * Whether the money shown grows as the clock does: the figures are today's
+   * or the session's, a timer runs, and the page said how its money grows
+   * (`earning`: a timer whose time the figures count, on a task with a
+   * rate).
    */
   fun ticks(snapshot: JSONObject?, today: String): Boolean {
-    if (snapshot == null || snapshot.optString("day") != today) return false
-    if (snapshot.optJSONObject("timer")?.time("countingFromMs") == null) return false
-    val perHour = snapshot.optJSONObject("today")?.optJSONObject("earning")?.optDouble("perHourCents") ?: return false
+    val shown = shown(snapshot, today)?.takeIf { it.kind != Kind.PAST } ?: return false
+    if (snapshot?.optJSONObject("timer")?.time("countingFromMs") == null) return false
+    val perHour = shown.figures.optJSONObject("earning")?.optDouble("perHourCents") ?: return false
     return perHour > 0
   }
 
   /**
-   * When today's money next shows another dollar; null while it stands
-   * still or the figures aren't `today`'s.
+   * When the money shown next comes to another dollar; null while it stands
+   * still or the figures are a day gone by's.
    */
   fun nextDollarAt(snapshot: JSONObject, now: Long, today: String): Long? {
     if (!ticks(snapshot, today)) return null
-    val figures = snapshot.getJSONObject("today")
+    val figures = shown(snapshot, today)?.figures ?: return null
     val perHour = figures.getJSONObject("earning").getDouble("perHourCents")
     val cents = earningCents(figures, now) ?: return null
     // Whole dollars round at 50 cents
@@ -111,14 +146,14 @@ object WidgetFigures {
   }
 
   /**
-   * Where the seconds a ticking figure is drawn at count from: where
-   * today's time does, so the money is drawn as the clock beside it turns
-   * to its next second (the running timer's own start without that). Null
-   * when the snapshot has neither.
+   * Where the seconds a ticking figure is drawn at count from: where the
+   * time shown does (today's or the session's), so the money is drawn as
+   * the clock beside it turns to its next second (the running timer's own
+   * start without that). Null when the snapshot has neither.
    */
-  fun tickFrom(snapshot: JSONObject): Long? {
-    val today = snapshot.optJSONObject("today") ?: return null
-    return today.time("countingFromMs") ?: today.optJSONObject("earning")?.time("fromMs")
+  fun tickFrom(snapshot: JSONObject, today: String): Long? {
+    val figures = shown(snapshot, today)?.figures ?: return null
+    return figures.time("countingFromMs") ?: figures.optJSONObject("earning")?.time("fromMs")
   }
 
   /** The next whole second after `now`, counting seconds from `fromMs`: when a ticking figure is drawn next. */
@@ -333,17 +368,45 @@ object WidgetFigures {
   // ----- A timer button pressed on the phone (WidgetAction) -----
 
   /**
+   * The live timer's session's figures as the page writes them
+   * (todayWidget.ts sessionCount), from what a button's action came to
+   * (Headless.act's `session`: its time, money, what its other timers came
+   * to and what the timer adds an hour), counting on from `now` while the
+   * timer runs from `countingFrom`.
+   */
+  fun sessionCount(acted: JSONObject, countingFrom: Long?, now: Long): JSONObject {
+    val timeMs = acted.getLong("timeMs")
+    val cents = acted.getLong("cents")
+    val perHour = acted.time("perHourCents")
+    val earning =
+      if (countingFrom != null && perHour != null && perHour > 0)
+        JSONObject().put("baseCents", acted.getLong("baseCents")).put("perHourCents", perHour).put("fromMs", countingFrom)
+      else null
+    return JSONObject()
+      // Tracked time's money is an estimate until the day's work log is in
+      .put("money", money(cents.toDouble(), true))
+      .put("time", timeInWords(timeMs))
+      .put("countingFromMs", if (countingFrom != null) now - timeMs else JSONObject.NULL)
+      .put("timeMs", if (countingFrom != null) JSONObject.NULL else timeMs)
+      .put("earning", earning ?: JSONObject.NULL)
+      .put("moneyCents", if (earning != null) JSONObject.NULL else cents)
+      .put("perHourCents", perHour ?: JSONObject.NULL)
+  }
+
+  /**
    * The snapshot as the page would write it after a timer button's action
    * here, at `now`: `acted` is what the action came to (Headless.act: the
-   * live timer, where it counts from, whether it began today).
+   * live timer, where it counts from, whether it began today, its day and
+   * its session's time and money).
    *
-   * The timer is as `acted` says. Today's figures first stand where they had
-   * got to (a pause or a stop), and then, with a timer that runs and began
-   * today, count on from there: the time from now, and the money at what
-   * the snapshot said that task's timer adds an hour (`timer.perHourCents`
-   * for a resume, `start.perHourCents` for a start) on top of what the day
-   * has come to. Figures from a day gone by stay as they were written: the
-   * page works out the new day's.
+   * The timer is as `acted` says, with its day and its session's figures.
+   * Today's figures first stand where they had got to (a pause or a stop),
+   * and then, with a timer that runs and began today, count on from there:
+   * the time from now, and the money at what the snapshot said that task's
+   * timer adds an hour (`timer.perHourCents` for a resume,
+   * `start.perHourCents` for a start) on top of what the day has come to.
+   * Today's figures from a day gone by stay as they were written: the page
+   * works out the new day's.
    */
   fun afterAction(snapshot: JSONObject, acted: JSONObject, now: Long, today: String): JSONObject {
     val next = JSONObject(snapshot.toString()).put("updatedAtMs", now)
@@ -370,6 +433,8 @@ object WidgetFigures {
           .put("task", timer.getString("task"))
           .put("countingFromMs", countingFrom ?: JSONObject.NULL)
           .put("perHourCents", rate ?: JSONObject.NULL)
+          .put("day", timer.text("day") ?: JSONObject.NULL)
+          .put("session", timer.optJSONObject("session")?.let { sessionCount(it, countingFrom, now) } ?: JSONObject.NULL)
     )
     val figures = next.optJSONObject("today")
     if (figures == null || snapshot.optString("day") != today) return next

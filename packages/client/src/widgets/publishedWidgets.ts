@@ -51,8 +51,19 @@ export interface PublishedMark {
  */
 const timerKey = (snapshot: Snapshot) => {
   const { payouts } = snapshot;
-  return JSON.stringify([snapshot.day, snapshot.timer, payouts && [payouts.label, payouts.amount, payouts.status]]);
+  return JSON.stringify([
+    snapshot.day,
+    liveTimer(snapshot),
+    payouts && [payouts.label, payouts.amount, payouts.status],
+  ]);
 };
+
+/** The live timer, but its session's text, which grows with it as today's does. */
+function liveTimer({ timer }: Snapshot) {
+  if (!timer) return null;
+  const { money: _money, time: _time, ...session } = timer.session;
+  return { ...timer, session };
+}
 
 /**
  * The mark to publish `snapshot` under now, or null when it can wait: the

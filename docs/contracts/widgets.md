@@ -79,6 +79,31 @@ figures the phone's buttons open TaskMint. The exception is figures whose
 paused alike, `countingFromMs` within two seconds; or `null` in both): the
 phone's data has that timer, and its buttons go on acting there.
 
+## Past midnight: the session's figures
+
+A timer's whole time belongs to the day it began, so once a timer runs past
+midnight today's figures are the new day's and leave it out. For that the
+snapshot names the live timer's day and carries its session's figures,
+whatever the time (a reader with TaskMint closed switches at its own
+midnight, with no new snapshot):
+
+- `timer.day`: the local day (YYYY-MM-DD) the live timer began, in `zone`.
+- `timer.session`: its session's time and money, as Home's "This session"
+  has them, in the shape of today's (`money`, `time`, `countingFromMs`,
+  `timeMs`, `earning`, `moneyCents`), plus `perHourCents`: what the session
+  grows by an hour while the timer runs, at its rate (`null`: no rate). Its
+  money is tracked time's, marked as an estimate. While the timer runs it
+  counts as today's does: `countingFromMs` is where the session's time would
+  have started, and `earning.fromMs` where the timer's counts from.
+
+Once `timer.day` is before the reader's today (whichever day the snapshot is
+for), the reader shows `timer.session` in today's place, named "This
+session", counting on while the timer runs, and without the daily goal
+(today's). A phone's own buttons move it as they move today's: the shell
+says the session's time and money after the action. When the timer stops,
+today's figures are back. A snapshot without them (an older TaskMint's)
+shows today's.
+
 ## What moves with the clock
 
 The text is as of the writing, and a phone shows it for hours. `payouts`
@@ -103,7 +128,8 @@ The days move as well, on the reader's clock:
 
 - `day` is the writer's today. Once it isn't the reader's, Today's figures
   are named for their day ("Yesterday"), and stand still: a running timer's
-  clock and money stop where they were when written.
+  clock and money stop where they were when written. (A live timer begun
+  before the reader's today shows its session's instead: above.)
 - `week.days[].isToday` and the agenda rows' `isToday` are the writer's too.
   The reader finds the week's first day from `day` and the marked day, puts
   today where its own clock says, and names the week "Last week" (then "Week

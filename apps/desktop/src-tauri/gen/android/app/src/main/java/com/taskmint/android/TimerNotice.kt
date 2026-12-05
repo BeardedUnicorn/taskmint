@@ -240,8 +240,9 @@ object TimerNotices {
   private fun put(context: Context, notice: TimerNotice) {
     saved(context).edit().putString(NOTICE, notice.toJson()).remove(DISMISSED).apply()
     show(context, notice)
-    // Today's figures are a day's: they go at midnight (Widgets.redrawAll);
-    // and the ticker starts or stops with the timer (TimerTicker.sync)
+    // Today's figures are a day's: at midnight (Widgets.redrawAll) they
+    // go, or give way to the session's while its timer is still live; and
+    // the ticker starts or stops with the timer (TimerTicker.sync)
     Widgets.scheduleRefresh(context)
   }
 
@@ -333,6 +334,7 @@ object TimerNotices {
   /** The part of the widgets' figures it shows: it's drawn again when this changes. */
   fun part(snapshot: JSONObject): String {
     val today = snapshot.optJSONObject("today")
+    val timer = snapshot.optJSONObject("timer")
     return listOf(
       snapshot.opt("day"),
       // What its buttons do
@@ -341,6 +343,9 @@ object TimerNotices {
       today?.opt("countingFromMs"),
       today?.opt("timeMs"),
       today?.opt("earning"),
+      // What it shows once the timer has gone past midnight
+      timer?.opt("day"),
+      timer?.opt("session"),
     ).toString()
   }
 
@@ -395,20 +400,25 @@ object TimerNotices {
 
   /**
    * Today's figures as the notification shows them: the time counting
-   * (`countingFromMs`) or standing still (`stillMs`), and the money.
+   * (`countingFromMs`) or standing still (`stillMs`), and the money. They're
+   * the session's (`session`) once its timer has gone past midnight.
    */
-  private class Today(val countingFromMs: Long?, val stillMs: Long?, val money: String?)
+  private class Today(val countingFromMs: Long?, val stillMs: Long?, val money: String?, val session: Boolean)
 
   /**
-   * Today's figures from the widgets', while those are today's. The page
-   * says whether today's time counts (`countingFromMs`, with a running timer
-   * begun today) or stands still (`timeMs`); the shell's word on the timer
-   * comes first, so in the moment between a pause here and the page's next
-   * figures, today's time stops where it had counted to.
+   * Today's figures from the widgets', while those are today's, or the live
+   * timer's session's once the timer has gone past midnight
+   * (WidgetFigures.shown). The page says whether the time counts
+   * (`countingFromMs`, with a running timer whose time they count) or
+   * stands still (`timeMs`); the shell's word on the timer comes first, so
+   * in the moment between a pause here and the page's next figures, the
+   * time stops where it had counted to.
    */
   private fun today(context: Context, notice: TimerNotice): Today? {
-    val snapshot = Widgets.snapshot(context)?.takeIf { it.optString("day") == Widgets.today() } ?: return null
-    val today = snapshot.optJSONObject("today") ?: return null
+    val shown =
+      WidgetFigures.shown(Widgets.snapshot(context), Widgets.today())?.takeIf { it.kind != WidgetFigures.Kind.PAST }
+        ?: return null
+    val today = shown.figures
     val now = System.currentTimeMillis()
     return try {
       val countingFrom = today.time("countingFromMs")
@@ -417,6 +427,7 @@ object TimerNotices {
         countingFromMs = countingFrom.takeIf { notice.running },
         stillMs = still.takeIf { countingFrom == null || !notice.running },
         money = WidgetFigures.todayMoney(today, notice.running, now, toTheCent = TimerTicker.toTheCent(notice.running)),
+        session = shown.kind == WidgetFigures.Kind.SESSION,
       )
     } catch (_: JSONException) {
       // Figures it can't read (another TaskMint's): the task and "Running" alone
@@ -430,16 +441,24 @@ object TimerNotices {
   /**
    * The line under the task, before Android 17: the money earned today, with
    * today's time when the header's clock doesn't count it, after "Paused"
-   * for a paused timer. Just "Running" or "Paused" without today's figures.
+   * for a paused timer (the session's, said so, past midnight). Just
+   * "Running" or "Paused" without today's figures.
    */
   private fun line(context: Context, notice: TimerNotice, today: Today?): String {
     val money = today?.money
     val time = today?.stillMs?.let(WidgetFigures::timeInWords)
+    val session = today?.session == true
     val figures =
       when {
-        money != null && time != null -> context.getString(R.string.timer_notice_time_and_earned, time, money)
-        money != null -> context.getString(R.string.timer_notice_earned_today, money)
-        time != null -> context.getString(R.string.widget_time_today, time)
+        money != null && time != null ->
+          context.getString(
+            if (session) R.string.timer_notice_session_time_and_earned else R.string.timer_notice_time_and_earned,
+            time,
+            money,
+          )
+        money != null ->
+          context.getString(if (session) R.string.timer_notice_earned_session else R.string.timer_notice_earned_today, money)
+        time != null -> context.getString(if (session) R.string.widget_time_session else R.string.widget_time_today, time)
         else -> return status(context, notice)
       }
     return if (notice.running) figures else context.getString(R.string.timer_notice_paused_with, figures)
@@ -479,7 +498,7 @@ object TimerNotices {
         .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         .setShowWhen(today?.countingFromMs != null)
     today?.countingFromMs?.let {
-      builder.setSubText(context.getString(R.string.timer_notice_today)).setWhen(it).setUsesChronometer(true)
+      builder.setSubText(timeLabel(context, today)).setWhen(it).setUsesChronometer(true)
     }
     for ((label, press) in buttons(context, notice)) builder.addAction(0, label, press)
     return builder.build()
@@ -518,7 +537,7 @@ object TimerNotices {
       builder.setStyle(figures).setShowWhen(false)
     } else if (countingFrom != null) {
       builder
-        .setSubText(context.getString(R.string.timer_notice_today))
+        .setSubText(timeLabel(context, today))
         .setShowWhen(true)
         .setWhen(countingFrom)
         .setUsesChronometer(true)
@@ -527,6 +546,10 @@ object TimerNotices {
     }
     return builder.build()
   }
+
+  /** What the time is: "Today", or "This session" once its timer has gone past midnight. */
+  private fun timeLabel(context: Context, today: Today): String =
+    context.getString(if (today.session) R.string.timer_notice_session else R.string.timer_notice_today)
 
   /**
    * Android 17's layout: today's time (the figure the status bar's chip
@@ -550,7 +573,7 @@ object TimerNotices {
     if (time == null && today.money == null) return null
     val style = Notification.MetricStyle()
     if (time != null) {
-      style.addMetric(Notification.Metric(time, context.getString(R.string.timer_notice_today)))
+      style.addMetric(Notification.Metric(time, timeLabel(context, today)))
       style.setCriticalMetric(0)
     }
     today.money?.let { money ->
