@@ -9,6 +9,7 @@ export type {
   NotificationPlatform,
   Platform,
   SavedFile,
+  TrayToday,
   WidgetSnapshot,
   WithdrawalNotice,
 } from './types';

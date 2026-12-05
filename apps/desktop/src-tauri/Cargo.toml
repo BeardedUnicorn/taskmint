@@ -65,6 +65,40 @@ tauri-plugin-fs = "2.7"
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
 
+# The tray on macOS (platform/macos_tray.rs) is drawn the way macOS's own
+# menus are: SF Symbols, section headers, second lines, digits that keep
+# their width. Tauri's menu API has none of these, so the menu is built with
+# muda (the version under Tauri's own tray, so its clicks reach the app as
+# Tauri's do) and finished with AppKit.
+[target.'cfg(target_os = "macos")'.dependencies]
+muda = { version = "0.20", default-features = false }
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSAttributedString",
+    "NSDictionary",
+    "NSGeometry",
+    "NSProcessInfo",
+    "NSString",
+] }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "objc2-core-foundation",
+    "NSAttributedString",
+    "NSButton",
+    "NSControl",
+    "NSFont",
+    "NSFontDescriptor",
+    "NSImage",
+    "NSMenu",
+    "NSMenuItem",
+    "NSResponder",
+    "NSStatusBarButton",
+    "NSStatusItem",
+    "NSView",
+] }
+
 # Only a phone or tablet sets notifications for the system to show later:
 # the time one fires at, as the notification plugin takes it (platform/os.rs).
 # Android's are TaskMint's own (gen/android: Reminders.kt), which take

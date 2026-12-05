@@ -209,7 +209,7 @@ export function useBackupSettings() {
             severity: 'error',
             category: 'backup',
             title: 'Automatic backup failed',
-            message: `${reason}. It will be retried every hour.`,
+            message: `${reason.replace(/\.$/, '')}. TaskMint tries again every hour.`,
             actions: [
               { label: 'Retry', onClick: () => void performBackupRef.current('manual') },
               { label: 'Backup settings', view: 'settings', section: 'backups' },

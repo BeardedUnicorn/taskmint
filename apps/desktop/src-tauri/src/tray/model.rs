@@ -1,14 +1,22 @@
-//! What the tray shows, as plain data: the menu, and the tooltip and
-//! title, from a snapshot of the sessions and tasks. The platform draws it
-//! (platform/os.rs); nothing here touches Tauri.
+//! What the tray shows, as plain data: the menu, and the tooltip and the
+//! title beside the icon, from a snapshot of the sessions and tasks and of
+//! the figures the app sends (today's and this week's time and money, the
+//! next withdrawal: the money math lives there). The platform draws it
+//! (platform/os.rs; on macOS platform/macos_tray.rs adds the symbols, the
+//! section headers and the second lines); nothing here touches Tauri.
+//!
+//! Text here is as the user reads it: the platform escapes what its menus
+//! would take for a keyboard mnemonic (utils::menu_text).
 
 use crate::config::{TRAY_MAX_RECENT_TASKS, TRAY_TOOLTIP_APP_NAME};
-use crate::utils::{format_duration_hm, menu_text};
+use crate::utils::{format_clock_hm, format_dollars, format_duration_words};
 use chrono::{DateTime, Utc};
+use serde::Deserialize;
 use std::collections::HashMap;
 use taskmint_core::contract::{IDLE_CHOICE_DISCARD_RESUME, IDLE_CHOICE_KEEP_RESUME};
 use taskmint_core::model::{Task, TaskSession};
 use taskmint_core::sessions::start::{live_timer, LiveTimer};
+use taskmint_core::shell::{MenuCommand, MenuView};
 use taskmint_core::workspace::Workspace;
 
 const STOP_TIMER: &str = "stop_timer";
@@ -19,37 +27,135 @@ const IDLE_KEEP_RESUME: &str = "idle_keep_resume";
 const CHOOSE_TASK: &str = "choose_task";
 const ADD_TASK: &str = "add_task";
 const SHOW_APP: &str = "show_app";
+const OPEN_TODAY: &str = "open_today";
+const OPEN_WEEK: &str = "open_week";
+const OPEN_PAYOUTS: &str = "open_payouts";
+const OPEN_SETTINGS: &str = "open_settings";
 const START_TASK_PREFIX: &str = "start_task_";
+
+const HOUR_MS: f64 = 3_600_000.0;
+
+/// A menu item's symbol. macOS draws it as an SF Symbol (macos_tray.rs);
+/// elsewhere only a favorite shows one, as a star before its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TraySymbol {
+    Pause,
+    Play,
+    Stop,
+    Switch,
+    Favorite,
+    Add,
+    AllTasks,
+    KeepAwayTime,
+    Today,
+    Week,
+    Withdrawal,
+    Window,
+    Settings,
+}
 
 /// One entry in the tray menu.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TrayItem {
-    /// A line of text that can't be clicked.
-    Label(String),
+    /// A section's heading, which can't be clicked.
+    Header(String),
     Action {
         id: String,
         label: String,
+        /// A second, smaller line under the label (macOS); elsewhere it
+        /// follows the label on the same line.
+        detail: Option<String>,
+        symbol: Option<TraySymbol>,
     },
     Separator,
     Submenu {
         label: String,
+        symbol: Option<TraySymbol>,
         items: Vec<TrayItem>,
     },
     /// The platform's own Quit item.
     Quit,
 }
 
-/// The whole menu. The tray rebuilds only when it changes: a rebuild closes
-/// a menu the user has open.
+/// The whole menu. The tray builds it again only when more than its text
+/// changed: a rebuild closes a menu the user has open, while new text
+/// (`text_changes`) goes into the open one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrayMenu(pub Vec<TrayItem>);
 
-/// The tray icon's tooltip, and the title beside it (macOS only; none
-/// clears it).
+/// New text for an action already in the menu.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrayText {
+    pub id: String,
+    pub label: String,
+    pub detail: Option<String>,
+}
+
+impl TrayMenu {
+    /// The actions whose text changed since `shown`, when nothing else did
+    /// (the same items, ids, symbols, headers and submenus, and second lines
+    /// in the same places): those change in place. None when the menu has to
+    /// be built again.
+    pub fn text_changes(&self, shown: &TrayMenu) -> Option<Vec<TrayText>> {
+        let mut changes = Vec::new();
+        same_shape(&self.0, &shown.0, &mut changes).then_some(changes)
+    }
+}
+
+fn same_shape(new: &[TrayItem], old: &[TrayItem], changes: &mut Vec<TrayText>) -> bool {
+    new.len() == old.len()
+        && new.iter().zip(old).all(|pair| match pair {
+            (
+                TrayItem::Action {
+                    id,
+                    label,
+                    detail,
+                    symbol,
+                },
+                TrayItem::Action {
+                    id: old_id,
+                    label: old_label,
+                    detail: old_detail,
+                    symbol: old_symbol,
+                },
+            ) => {
+                let same = id == old_id
+                    && symbol == old_symbol
+                    && detail.is_some() == old_detail.is_some();
+                if same && (label != old_label || detail != old_detail) {
+                    changes.push(TrayText {
+                        id: id.clone(),
+                        label: label.clone(),
+                        detail: detail.clone(),
+                    });
+                }
+                same
+            }
+            (
+                TrayItem::Submenu {
+                    label,
+                    symbol,
+                    items,
+                },
+                TrayItem::Submenu {
+                    label: old_label,
+                    symbol: old_symbol,
+                    items: old_items,
+                },
+            ) => {
+                label == old_label && symbol == old_symbol && same_shape(items, old_items, changes)
+            }
+            (new, old) => new == old,
+        })
+}
+
+/// The icon's tooltip, the title beside it (macOS only; none clears it),
+/// and whether the two look dimmed (a paused timer).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrayStatus {
     pub tooltip: String,
     pub title: Option<String>,
+    pub dimmed: bool,
 }
 
 /// What a menu item asks for.
@@ -65,11 +171,16 @@ pub enum TrayAction {
     /// tasks yet.
     ChooseTask,
     ShowApp,
+    /// A page or dialog of the app, as the menu bar's items open them.
+    Open(MenuCommand),
     StartTask(String),
 }
 
 impl TrayAction {
     pub fn from_id(id: &str) -> Option<TrayAction> {
+        let home = MenuCommand::ShowView {
+            view: MenuView::Home,
+        };
         Some(match id {
             STOP_TIMER => TrayAction::StopTimer,
             PAUSE_TIMER => TrayAction::PauseTimer,
@@ -78,9 +189,125 @@ impl TrayAction {
             IDLE_KEEP_RESUME => TrayAction::ResolveIdle(IDLE_CHOICE_KEEP_RESUME),
             CHOOSE_TASK | ADD_TASK => TrayAction::ChooseTask,
             SHOW_APP => TrayAction::ShowApp,
+            OPEN_TODAY | OPEN_WEEK => TrayAction::Open(home),
+            OPEN_PAYOUTS => TrayAction::Open(MenuCommand::ShowView {
+                view: MenuView::Payouts,
+            }),
+            OPEN_SETTINGS => TrayAction::Open(MenuCommand::Settings),
             _ => TrayAction::StartTask(id.strip_prefix(START_TASK_PREFIX)?.to_string()),
         })
     }
+}
+
+/// Today's and this week's figures as Home has them: the `today` part of
+/// the app's widget snapshot (widgets/todayWidget.ts), with its day. While
+/// a timer begun today runs they say how today's time and money grow, so
+/// the tray counts them up itself between sends (as the phone's widget
+/// does: WidgetFigures.kt).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrayToday {
+    /// The local day (YYYY-MM-DD) they're for; another day's aren't shown.
+    pub day: String,
+    /// Today's money as the app writes it: "~$45", whole dollars, an
+    /// estimate marked.
+    pub money: String,
+    /// While today's time grows: when it would have started had it never
+    /// stopped.
+    pub counting_from_ms: Option<f64>,
+    /// Today's time while it stands still.
+    pub time_ms: Option<f64>,
+    /// How today's money grows while a timer runs.
+    pub earning: Option<TrayEarning>,
+    /// Today's money in cents while it stands still.
+    pub money_cents: Option<f64>,
+    /// Progress toward the daily goal in whole percents (none: no goal).
+    pub goal_percent: Option<i64>,
+    pub week: TrayWeek,
+}
+
+/// Today's money at a time `t`: `base_cents + per_hour_cents × (t − from_ms)`
+/// an hour.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrayEarning {
+    pub base_cents: f64,
+    pub per_hour_cents: f64,
+    pub from_ms: f64,
+}
+
+/// This week's time and money as the app writes them ("21h 5m", "~$1,026"),
+/// and its progress toward the weekly goal.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrayWeek {
+    pub money: String,
+    pub time: String,
+    pub goal_percent: Option<i64>,
+}
+
+impl TrayToday {
+    fn time_ms_at(&self, now_ms: f64) -> u64 {
+        match self.counting_from_ms {
+            Some(from) => (now_ms - from).max(0.0) as u64,
+            None => self.time_ms.unwrap_or(0.0).max(0.0) as u64,
+        }
+    }
+
+    /// Today's money at `now_ms`: "~$400" (`to_the_cent`: "~$400.73").
+    /// Money a running timer earns is an estimate until its work log is in.
+    fn money_at(&self, now_ms: f64, to_the_cent: bool) -> String {
+        match (&self.earning, self.money_cents) {
+            (Some(earning), _) => {
+                let ran = (now_ms - earning.from_ms).max(0.0);
+                let cents = earning.base_cents + earning.per_hour_cents * ran / HOUR_MS;
+                format_dollars(cents, to_the_cent, true)
+            }
+            (None, Some(cents)) => format_dollars(cents, to_the_cent, self.money.starts_with('~')),
+            (None, None) => self.money.clone(),
+        }
+    }
+
+    /// Beside the icon: "3:12 · $400".
+    fn title_at(&self, now_ms: f64) -> String {
+        format!(
+            "{} · {}",
+            format_clock_hm(self.time_ms_at(now_ms)),
+            self.money_at(now_ms, false)
+        )
+    }
+
+    /// Under "Today": "3h 12m · $400.73 · 100% of goal".
+    fn detail_at(&self, now_ms: f64) -> String {
+        let figures = format!(
+            "{} · {}",
+            format_duration_words(self.time_ms_at(now_ms)),
+            self.money_at(now_ms, true)
+        );
+        with_goal(figures, self.goal_percent)
+    }
+}
+
+impl TrayWeek {
+    /// Under "This Week": "21h 5m · $1,026 · 51% of goal".
+    fn detail(&self) -> String {
+        with_goal(format!("{} · {}", self.time, self.money), self.goal_percent)
+    }
+}
+
+fn with_goal(figures: String, goal_percent: Option<i64>) -> String {
+    match goal_percent {
+        Some(percent) => format!("{} · {}% of goal", figures, percent),
+        None => figures,
+    }
+}
+
+/// A line the app writes for the tray: the next withdrawal ("Next
+/// Withdrawal" / "Mon, Nov 10, 6:25 PM · $1,100.00").
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct TrayLine {
+    pub title: String,
+    pub detail: String,
 }
 
 /// Everything the tray shows, read from the data at once.
@@ -89,10 +316,15 @@ pub struct TraySnapshot {
     pub live: Option<LiveTimer>,
     /// The live timer is the one idle detection paused (question pending).
     pub idle_paused: bool,
-    /// The Start submenu's tasks, in order.
+    /// The tasks to start, in order (one more than the menu lists, so a
+    /// live timer's own task can be left out).
     pub tasks: Vec<Task>,
-    /// When the next withdrawal opens and how much it will be (the app sends it).
-    pub withdrawal: Option<String>,
+    /// Today's figures, once the app has sent them for today.
+    pub today: Option<TrayToday>,
+    /// The next withdrawal (the app sends it).
+    pub withdrawal: Option<TrayLine>,
+    /// When it was read: the figures are worked out for then.
+    pub now: DateTime<Utc>,
 }
 
 impl TraySnapshot {
@@ -106,11 +338,13 @@ impl TraySnapshot {
                 .as_ref()
                 .is_some_and(|live| live.is_paused && idle_paused == Some(&live.instance_id)),
             live,
-            tasks: visible_tasks(&tasks, &last_used, TRAY_MAX_RECENT_TASKS)
+            tasks: visible_tasks(&tasks, &last_used, TRAY_MAX_RECENT_TASKS + 1)
                 .into_iter()
                 .cloned()
                 .collect(),
+            today: None,
             withdrawal: None,
+            now,
         }
     }
 
@@ -118,118 +352,165 @@ impl TraySnapshot {
         self.live.as_ref().is_some_and(|live| !live.is_paused)
     }
 
+    fn now_ms(&self) -> f64 {
+        self.now.timestamp_millis() as f64
+    }
+
     pub fn menu(&self) -> TrayMenu {
-        let mut items = Vec::new();
-        match &self.live {
-            Some(live) if self.idle_paused => {
-                // Idle detection paused it as of when input stopped: the
-                // resume choices decide whether that away time counts.
-                items.push(TrayItem::Label(format!(
-                    "⏸️ Paused while away: {} ({})",
-                    menu_text(&live.task_name),
-                    format_duration_hm(live.elapsed_ms)
-                )));
-                items.push(action(
-                    IDLE_DISCARD_RESUME,
-                    "▶️ Resume (don't count away time)",
-                ));
-                items.push(action(IDLE_KEEP_RESUME, "↩️ Resume, counting away time"));
-                items.push(action(STOP_TIMER, "⏹️ Stop Timer"));
-            }
-            Some(live) => {
-                let elapsed = format_duration_hm(live.elapsed_ms);
-                if live.is_paused {
-                    items.push(TrayItem::Label(format!(
-                        "⏸️ Paused: {} ({})",
-                        menu_text(&live.task_name),
-                        elapsed
-                    )));
-                    items.push(action(RESUME_TIMER, "▶️ Resume Timer"));
-                } else {
-                    items.push(TrayItem::Label(format!(
-                        "⏱️ Running: {} ({})",
-                        menu_text(&live.task_name),
-                        elapsed
-                    )));
-                    items.push(action(PAUSE_TIMER, "⏸️ Pause Timer"));
-                }
-                items.push(action(STOP_TIMER, "⏹️ Stop Timer"));
-            }
-            None => items.push(TrayItem::Label("No active timer".to_string())),
-        }
-        items.push(TrayItem::Separator);
-
-        if let Some(withdrawal) = &self.withdrawal {
-            items.push(TrayItem::Label(format!("💰 {}", withdrawal)));
+        let mut items = match &self.live {
+            Some(live) => self.timer_section(live),
+            None => self.start_section(),
+        };
+        let summary = self.summary();
+        if !summary.is_empty() {
             items.push(TrayItem::Separator);
+            items.extend(summary);
         }
-
-        if self.tasks.is_empty() {
-            // Work starts from existing tasks only; the app opens on Tasks.
-            items.push(action(ADD_TASK, "➕ Add a Task…"));
-        } else {
-            let mut start: Vec<TrayItem> = self
-                .tasks
-                .iter()
-                .map(|task| TrayItem::Action {
-                    id: format!("{}{}", START_TASK_PREFIX, task.id),
-                    label: if task.is_favorite {
-                        format!("★ {}", menu_text(&task.name))
-                    } else {
-                        menu_text(&task.name)
-                    },
-                })
-                .collect();
-            // Every task, not just the ones listed, in the app's start dialog
-            start.push(TrayItem::Separator);
-            start.push(action(CHOOSE_TASK, "Choose Task…"));
-            items.push(TrayItem::Submenu {
-                label: "▶️ Start Timer".to_string(),
-                items: start,
-            });
-        }
-
         items.push(TrayItem::Separator);
-        items.push(action(SHOW_APP, "📊 Show App"));
+        items.push(item(SHOW_APP, "Open TaskMint", TraySymbol::Window, None));
+        items.push(item(OPEN_SETTINGS, "Settings…", TraySymbol::Settings, None));
         items.push(TrayItem::Separator);
         items.push(TrayItem::Quit);
         TrayMenu(items)
     }
 
+    /// The live timer: its task, and what can be done with it.
+    fn timer_section(&self, live: &LiveTimer) -> Vec<TrayItem> {
+        let task = &live.task_name;
+        let mut items = Vec::new();
+        if self.idle_paused {
+            // Idle detection paused it as of when input stopped: the
+            // resume choices decide whether that away time counts.
+            items.push(TrayItem::Header(format!("{} · Paused While Away", task)));
+            items.push(item(
+                IDLE_DISCARD_RESUME,
+                "Resume",
+                TraySymbol::Play,
+                Some("Leaves out the time away"),
+            ));
+            items.push(item(
+                IDLE_KEEP_RESUME,
+                "Resume and Count Time Away",
+                TraySymbol::KeepAwayTime,
+                Some("Adds the time away"),
+            ));
+        } else if live.is_paused {
+            items.push(TrayItem::Header(format!("{} · Paused", task)));
+            items.push(item(RESUME_TIMER, "Resume", TraySymbol::Play, None));
+        } else {
+            items.push(TrayItem::Header(task.clone()));
+            items.push(item(PAUSE_TIMER, "Pause", TraySymbol::Pause, None));
+        }
+        items.push(item(STOP_TIMER, "Stop", TraySymbol::Stop, None));
+        // Another task: it takes over from this one (a hand-off)
+        let mut others = self.task_items(Some(&live.task_id));
+        if !others.is_empty() {
+            others.push(TrayItem::Separator);
+        }
+        others.push(item(
+            CHOOSE_TASK,
+            "Choose Task…",
+            TraySymbol::AllTasks,
+            None,
+        ));
+        items.push(TrayItem::Submenu {
+            label: "Switch Task".to_string(),
+            symbol: Some(TraySymbol::Switch),
+            items: others,
+        });
+        items
+    }
+
+    /// Nothing live: the tasks to start, one click each.
+    fn start_section(&self) -> Vec<TrayItem> {
+        let mut items = vec![TrayItem::Header("Start a Timer".to_string())];
+        if self.tasks.is_empty() {
+            // Work starts from existing tasks only; the app opens on Tasks.
+            items.push(item(ADD_TASK, "Add a Task…", TraySymbol::Add, None));
+        } else {
+            items.extend(self.task_items(None));
+            // Every task, not just the ones listed, in the app's start dialog
+            items.push(item(
+                CHOOSE_TASK,
+                "Choose Task…",
+                TraySymbol::AllTasks,
+                None,
+            ));
+        }
+        items
+    }
+
+    /// The tasks to start, but `except` (the live timer's own).
+    fn task_items(&self, except: Option<&str>) -> Vec<TrayItem> {
+        self.tasks
+            .iter()
+            .filter(|task| Some(task.id.as_str()) != except)
+            .take(TRAY_MAX_RECENT_TASKS)
+            .map(|task| {
+                let symbol = match task.is_favorite {
+                    true => TraySymbol::Favorite,
+                    false => TraySymbol::Play,
+                };
+                item(
+                    &format!("{}{}", START_TASK_PREFIX, task.id),
+                    &task.name,
+                    symbol,
+                    None,
+                )
+            })
+            .collect()
+    }
+
+    /// Today, this week and the next withdrawal, each opening its page.
+    fn summary(&self) -> Vec<TrayItem> {
+        let mut rows = Vec::new();
+        if let Some(today) = &self.today {
+            let detail = today.detail_at(self.now_ms());
+            rows.push(item(OPEN_TODAY, "Today", TraySymbol::Today, Some(&detail)));
+            let week = today.week.detail();
+            rows.push(item(OPEN_WEEK, "This Week", TraySymbol::Week, Some(&week)));
+        }
+        if let Some(withdrawal) = &self.withdrawal {
+            rows.push(item(
+                OPEN_PAYOUTS,
+                &withdrawal.title,
+                TraySymbol::Withdrawal,
+                Some(&withdrawal.detail),
+            ));
+        }
+        rows
+    }
+
     pub fn status(&self) -> TrayStatus {
         match &self.live {
-            Some(live) => {
-                let elapsed = format_duration_hm(live.elapsed_ms);
-                if live.is_paused {
-                    TrayStatus {
-                        tooltip: format!(
-                            "⏸️ {} - {} paused (Click for menu)",
-                            live.task_name, elapsed
-                        ),
-                        title: Some(format!("⏸ {}", elapsed)),
-                    }
-                } else {
-                    TrayStatus {
-                        tooltip: format!("⏱️ {} - {} (Click for menu)", live.task_name, elapsed),
-                        title: Some(elapsed),
-                    }
-                }
-            }
-            None => TrayStatus {
+            Some(live) => TrayStatus {
                 tooltip: format!(
-                    "{} - No active timer (Click for menu)",
-                    TRAY_TOOLTIP_APP_NAME
+                    "{} — {}",
+                    live.task_name,
+                    if live.is_paused { "paused" } else { "running" }
                 ),
+                // Today's time and money, the figures Home and the phone show
+                title: self
+                    .today
+                    .as_ref()
+                    .map(|today| today.title_at(self.now_ms())),
+                dimmed: live.is_paused,
+            },
+            None => TrayStatus {
+                tooltip: TRAY_TOOLTIP_APP_NAME.to_string(),
                 title: None,
+                dimmed: false,
             },
         }
     }
 }
 
-fn action(id: &str, label: &str) -> TrayItem {
+fn item(id: &str, label: &str, symbol: TraySymbol, detail: Option<&str>) -> TrayItem {
     TrayItem::Action {
         id: id.to_string(),
         label: label.to_string(),
+        detail: detail.map(str::to_string),
+        symbol: Some(symbol),
     }
 }
 
@@ -304,6 +585,15 @@ mod tests {
         tasks.iter().map(|t| t.id.as_str()).collect()
     }
 
+    fn now() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 3, 2, 16, 0, 0).unwrap()
+    }
+
+    fn now_ms() -> f64 {
+        now().timestamp_millis() as f64
+    }
+
+    /// A timer on task "a", Writing.
     fn live(paused: bool) -> LiveTimer {
         LiveTimer {
             instance_id: "r".to_string(),
@@ -319,7 +609,51 @@ mod tests {
             live,
             idle_paused,
             tasks,
+            today: None,
             withdrawal: None,
+            now: now(),
+        }
+    }
+
+    const TODAY_MS: f64 = (3 * 60 + 12) as f64 * 60_000.0;
+
+    /// 3h 12m and $400.73 today, standing still.
+    fn still_today() -> TrayToday {
+        TrayToday {
+            day: "2026-03-02".to_string(),
+            money: "$401".to_string(),
+            counting_from_ms: None,
+            time_ms: Some(TODAY_MS),
+            earning: None,
+            money_cents: Some(40_073.0),
+            goal_percent: Some(100),
+            week: TrayWeek {
+                money: "~$1,026".to_string(),
+                time: "21h 5m".to_string(),
+                goal_percent: Some(51),
+            },
+        }
+    }
+
+    /// The same day so far, with a $125/h timer an hour in.
+    fn growing_today() -> TrayToday {
+        TrayToday {
+            counting_from_ms: Some(now_ms() - TODAY_MS),
+            time_ms: None,
+            earning: Some(TrayEarning {
+                base_cents: 28_073.0,
+                per_hour_cents: 12_500.0,
+                from_ms: now_ms() - HOUR_MS,
+            }),
+            money_cents: None,
+            ..still_today()
+        }
+    }
+
+    fn withdrawal() -> TrayLine {
+        TrayLine {
+            title: "Next Withdrawal".to_string(),
+            detail: "Mon, Nov 10, 6:25 PM · $1,100.00".to_string(),
         }
     }
 
@@ -327,10 +661,15 @@ mod tests {
         items
             .iter()
             .map(|item| match item {
-                TrayItem::Label(text) => format!("label {}", text),
-                TrayItem::Action { id, label } => format!("{} {}", id, label),
+                TrayItem::Header(text) => format!("# {}", text),
+                TrayItem::Action {
+                    id, label, detail, ..
+                } => match detail {
+                    Some(detail) => format!("{} {} / {}", id, label, detail),
+                    None => format!("{} {}", id, label),
+                },
                 TrayItem::Separator => "-".to_string(),
-                TrayItem::Submenu { label, items } => {
+                TrayItem::Submenu { label, items, .. } => {
                     format!("{} [{}]", label, labels(items).join(", "))
                 }
                 TrayItem::Quit => "quit".to_string(),
@@ -338,34 +677,53 @@ mod tests {
             .collect()
     }
 
+    /// The Switch Task submenu's items.
+    fn switch_items(menu: &TrayMenu) -> Vec<TrayItem> {
+        menu.0
+            .iter()
+            .find_map(|item| match item {
+                TrayItem::Submenu { items, .. } => Some(items.clone()),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    fn symbols(items: &[TrayItem]) -> Vec<Option<TraySymbol>> {
+        items
+            .iter()
+            .map(|item| match item {
+                TrayItem::Action { symbol, .. } | TrayItem::Submenu { symbol, .. } => *symbol,
+                _ => None,
+            })
+            .collect()
+    }
+
+    const FOOTER: [&str; 5] = [
+        "-",
+        "show_app Open TaskMint",
+        "open_settings Settings…",
+        "-",
+        "quit",
+    ];
+
     #[test]
     fn with_nothing_running_the_menu_offers_the_tasks() {
         let menu = snapshot(None, false, vec![favorite("a"), task("b", false)]).menu();
+        let mut expected = vec![
+            "# Start a Timer",
+            "start_task_a Task a",
+            "start_task_b Task b",
+            "choose_task Choose Task…",
+        ];
+        expected.extend(FOOTER);
+        assert_eq!(labels(&menu.0), expected);
         assert_eq!(
-            labels(&menu.0),
+            symbols(&menu.0)[..4],
             [
-                "label No active timer",
-                "-",
-                "▶️ Start Timer [start_task_a ★ Task a, start_task_b Task b, -, choose_task Choose Task…]",
-                "-",
-                "show_app 📊 Show App",
-                "-",
-                "quit"
-            ]
-        );
-    }
-
-    #[test]
-    fn the_next_withdrawal_has_its_own_line_under_the_timer() {
-        let mut with = snapshot(None, false, vec![]);
-        with.withdrawal = Some("Next withdrawal: Mon, Nov 10, 6:25 PM · $1,100.00".to_string());
-        assert_eq!(
-            labels(&with.menu().0)[..4],
-            [
-                "label No active timer",
-                "-",
-                "label 💰 Next withdrawal: Mon, Nov 10, 6:25 PM · $1,100.00",
-                "-"
+                None,
+                Some(TraySymbol::Favorite),
+                Some(TraySymbol::Play),
+                Some(TraySymbol::AllTasks)
             ]
         );
     }
@@ -373,72 +731,345 @@ mod tests {
     #[test]
     fn without_tasks_the_menu_offers_to_add_one() {
         let menu = snapshot(None, false, vec![]).menu();
-        assert_eq!(labels(&menu.0)[2], "add_task ➕ Add a Task…");
+        assert_eq!(
+            labels(&menu.0)[..2],
+            ["# Start a Timer", "add_task Add a Task…"]
+        );
+        assert_eq!(symbols(&menu.0)[1], Some(TraySymbol::Add));
     }
 
     #[test]
-    fn a_live_timer_can_be_paused_resumed_and_stopped() {
-        let running = labels(&snapshot(Some(live(false)), false, vec![]).menu().0);
+    fn a_running_timer_can_be_paused_stopped_or_switched() {
+        let tasks = vec![task("a", false), task("b", false)];
+        let menu = snapshot(Some(live(false)), false, tasks).menu();
+        let mut expected = vec![
+            "# Writing",
+            "pause_timer Pause",
+            "stop_timer Stop",
+            "Switch Task [start_task_b Task b, -, choose_task Choose Task…]",
+        ];
+        expected.extend(FOOTER);
+        assert_eq!(labels(&menu.0), expected);
         assert_eq!(
-            running[..3],
+            symbols(&menu.0)[..4],
             [
-                "label ⏱️ Running: Writing (01:30)",
-                "pause_timer ⏸️ Pause Timer",
-                "stop_timer ⏹️ Stop Timer"
+                None,
+                Some(TraySymbol::Pause),
+                Some(TraySymbol::Stop),
+                Some(TraySymbol::Switch)
             ]
         );
-        let paused = labels(&snapshot(Some(live(true)), false, vec![]).menu().0);
+    }
+
+    #[test]
+    fn a_paused_timer_can_be_resumed() {
+        let menu = labels(&snapshot(Some(live(true)), false, vec![]).menu().0);
         assert_eq!(
-            paused[..3],
+            menu[..4],
             [
-                "label ⏸️ Paused: Writing (01:30)",
-                "resume_timer ▶️ Resume Timer",
-                "stop_timer ⏹️ Stop Timer"
+                "# Writing · Paused",
+                "resume_timer Resume",
+                "stop_timer Stop",
+                // Only its own task: the app's dialog has the rest
+                "Switch Task [choose_task Choose Task…]"
             ]
         );
     }
 
     #[test]
     fn a_timer_idle_detection_paused_offers_the_away_choices() {
-        let menu = labels(&snapshot(Some(live(true)), true, vec![]).menu().0);
+        let menu = snapshot(Some(live(true)), true, vec![]).menu();
         assert_eq!(
-            menu[..4],
+            labels(&menu.0)[..4],
             [
-                "label ⏸️ Paused while away: Writing (01:30)",
-                "idle_discard_resume ▶️ Resume (don't count away time)",
-                "idle_keep_resume ↩️ Resume, counting away time",
-                "stop_timer ⏹️ Stop Timer"
+                "# Writing · Paused While Away",
+                "idle_discard_resume Resume / Leaves out the time away",
+                "idle_keep_resume Resume and Count Time Away / Adds the time away",
+                "stop_timer Stop"
+            ]
+        );
+        assert_eq!(symbols(&menu.0)[2], Some(TraySymbol::KeepAwayTime));
+    }
+
+    #[test]
+    fn the_tasks_listed_leave_out_the_live_timers_own() {
+        let tasks: Vec<Task> = ["a", "b", "c", "d", "e", "f"]
+            .iter()
+            .map(|id| task(id, false))
+            .collect();
+        let idle = labels(&snapshot(None, false, tasks.clone()).menu().0);
+        assert_eq!(idle[5], "start_task_e Task e");
+        assert_eq!(idle[6], "choose_task Choose Task…");
+
+        let running = snapshot(Some(live(false)), false, tasks).menu();
+        assert_eq!(
+            labels(&switch_items(&running)),
+            [
+                "start_task_b Task b",
+                "start_task_c Task c",
+                "start_task_d Task d",
+                "start_task_e Task e",
+                "start_task_f Task f",
+                "-",
+                "choose_task Choose Task…"
             ]
         );
     }
 
     #[test]
-    fn the_status_shows_the_live_timer() {
+    fn the_summary_has_today_this_week_and_the_next_withdrawal() {
+        let mut with = snapshot(None, false, vec![]);
+        with.today = Some(still_today());
+        with.withdrawal = Some(withdrawal());
+        let menu = with.menu();
         assert_eq!(
-            snapshot(Some(live(false)), false, vec![]).status(),
-            TrayStatus {
-                tooltip: "⏱️ Writing - 01:30 (Click for menu)".to_string(),
-                title: Some("01:30".to_string())
-            }
+            labels(&menu.0)[2..7],
+            [
+                "-",
+                "open_today Today / 3h 12m · $400.73 · 100% of goal",
+                "open_week This Week / 21h 5m · ~$1,026 · 51% of goal",
+                "open_payouts Next Withdrawal / Mon, Nov 10, 6:25 PM · $1,100.00",
+                "-"
+            ]
         );
         assert_eq!(
-            snapshot(Some(live(true)), false, vec![]).status(),
+            symbols(&menu.0)[3..6],
+            [
+                Some(TraySymbol::Today),
+                Some(TraySymbol::Week),
+                Some(TraySymbol::Withdrawal)
+            ]
+        );
+
+        // Each row as there is one
+        with.today = None;
+        assert_eq!(
+            labels(&with.menu().0)[2..5],
+            [
+                "-",
+                "open_payouts Next Withdrawal / Mon, Nov 10, 6:25 PM · $1,100.00",
+                "-"
+            ]
+        );
+        with.withdrawal = None;
+        assert_eq!(labels(&with.menu().0)[2..], FOOTER);
+    }
+
+    #[test]
+    fn without_goals_the_rows_have_just_the_figures() {
+        let mut with = snapshot(None, false, vec![]);
+        with.today = Some(TrayToday {
+            goal_percent: None,
+            week: TrayWeek {
+                goal_percent: None,
+                ..still_today().week
+            },
+            ..still_today()
+        });
+        assert_eq!(
+            labels(&with.menu().0)[3..5],
+            [
+                "open_today Today / 3h 12m · $400.73",
+                "open_week This Week / 21h 5m · ~$1,026"
+            ]
+        );
+    }
+
+    #[test]
+    fn todays_figures_grow_while_a_timer_runs() {
+        let today = growing_today();
+        // $280.73 before the timer, and an hour of it at $125
+        assert_eq!(
+            today.detail_at(now_ms()),
+            "3h 12m · ~$405.73 · 100% of goal"
+        );
+        assert_eq!(today.title_at(now_ms()), "3:12 · ~$406");
+        // 48 seconds on: $1.66 more, and a minute
+        let later = now_ms() + 48_000.0;
+        assert_eq!(today.detail_at(later), "3h 12m · ~$407.39 · 100% of goal");
+        assert_eq!(today.title_at(later + 12_000.0), "3:13 · ~$408");
+        // Before where it counts from (another clock): never less than the base
+        let early = TrayToday {
+            counting_from_ms: Some(now_ms() + 1_000.0),
+            earning: Some(TrayEarning {
+                from_ms: now_ms() + 1_000.0,
+                ..today.earning.clone().unwrap()
+            }),
+            ..today
+        };
+        assert_eq!(early.title_at(now_ms()), "0:00 · ~$281");
+    }
+
+    #[test]
+    fn standing_still_the_money_is_marked_as_the_app_marked_it() {
+        let still = still_today();
+        assert_eq!(still.title_at(now_ms()), "3:12 · $401");
+        let estimate = TrayToday {
+            money: "~$401".to_string(),
+            ..still_today()
+        };
+        assert_eq!(
+            estimate.detail_at(now_ms()),
+            "3h 12m · ~$400.73 · 100% of goal"
+        );
+        // Without the cents, the app's own words
+        let written = TrayToday {
+            money_cents: None,
+            time_ms: None,
+            ..still_today()
+        };
+        assert_eq!(written.title_at(now_ms()), "0:00 · $401");
+    }
+
+    #[test]
+    fn the_status_shows_todays_figures_while_a_timer_is_live() {
+        let mut running = snapshot(Some(live(false)), false, vec![]);
+        running.today = Some(growing_today());
+        assert_eq!(
+            running.status(),
             TrayStatus {
-                tooltip: "⏸️ Writing - 01:30 paused (Click for menu)".to_string(),
-                title: Some("⏸ 01:30".to_string())
+                tooltip: "Writing — running".to_string(),
+                title: Some("3:12 · ~$406".to_string()),
+                dimmed: false,
             }
         );
+        let mut paused = snapshot(Some(live(true)), true, vec![]);
+        paused.today = Some(still_today());
         assert_eq!(
-            snapshot(None, false, vec![]).status(),
+            paused.status(),
             TrayStatus {
-                tooltip: "TaskMint - No active timer (Click for menu)".to_string(),
-                title: None
+                tooltip: "Writing — paused".to_string(),
+                title: Some("3:12 · $401".to_string()),
+                dimmed: true,
+            }
+        );
+        // No figures yet: just the icon
+        assert_eq!(
+            snapshot(Some(live(false)), false, vec![]).status().title,
+            None
+        );
+        // Nothing live: just the icon, whatever today came to
+        let mut idle = snapshot(None, false, vec![]);
+        idle.today = Some(still_today());
+        assert_eq!(
+            idle.status(),
+            TrayStatus {
+                tooltip: "TaskMint".to_string(),
+                title: None,
+                dimmed: false,
             }
         );
     }
 
     #[test]
+    fn figures_that_move_change_the_open_menus_text() {
+        let mut running = snapshot(Some(live(false)), false, vec![task("b", false)]);
+        running.today = Some(growing_today());
+        let shown = running.menu();
+        assert_eq!(running.menu().text_changes(&shown), Some(vec![]));
+
+        let mut later = running.clone();
+        later.now = now() + chrono::Duration::seconds(48);
+        assert_eq!(
+            later.menu().text_changes(&shown),
+            Some(vec![TrayText {
+                id: "open_today".to_string(),
+                label: "Today".to_string(),
+                detail: Some("3h 12m · ~$407.39 · 100% of goal".to_string()),
+            }])
+        );
+
+        // A task renamed in the submenu, or the withdrawal's new date
+        let mut renamed = running.clone();
+        renamed.tasks[0].name = "Editing".to_string();
+        renamed.withdrawal = None;
+        running.withdrawal = Some(withdrawal());
+        let shown = running.menu();
+        let mut moved = running.clone();
+        moved.withdrawal = Some(TrayLine {
+            detail: "Tue, Nov 11, 9:00 AM · $1,100.00".to_string(),
+            ..withdrawal()
+        });
+        moved.tasks[0].name = "Editing".to_string();
+        assert_eq!(
+            moved.menu().text_changes(&shown),
+            Some(vec![
+                TrayText {
+                    id: "start_task_b".to_string(),
+                    label: "Editing".to_string(),
+                    detail: None,
+                },
+                TrayText {
+                    id: "open_payouts".to_string(),
+                    label: "Next Withdrawal".to_string(),
+                    detail: Some("Tue, Nov 11, 9:00 AM · $1,100.00".to_string()),
+                }
+            ])
+        );
+        // A row more or less is a new menu
+        assert_eq!(renamed.menu().text_changes(&shown), None);
+    }
+
+    #[test]
+    fn anything_but_text_is_a_new_menu() {
+        let running = snapshot(Some(live(false)), false, vec![task("b", false)]);
+        let shown = running.menu();
+        // Paused: a new header and other items
+        assert_eq!(
+            snapshot(Some(live(true)), false, vec![task("b", false)])
+                .menu()
+                .text_changes(&shown),
+            None
+        );
+        // The live task renamed: its header
+        let renamed = LiveTimer {
+            task_name: "Editing".to_string(),
+            ..live(false)
+        };
+        assert_eq!(
+            snapshot(Some(renamed), false, vec![task("b", false)])
+                .menu()
+                .text_changes(&shown),
+            None
+        );
+        // Made a favorite: its symbol
+        assert_eq!(
+            snapshot(Some(live(false)), false, vec![favorite("b")])
+                .menu()
+                .text_changes(&shown),
+            None
+        );
+        // Another task in the submenu
+        assert_eq!(
+            snapshot(Some(live(false)), false, vec![task("c", false)])
+                .menu()
+                .text_changes(&shown),
+            None
+        );
+        // A second line where there was none
+        let item = |detail: Option<&str>| {
+            TrayMenu(vec![TrayItem::Action {
+                id: "x".to_string(),
+                label: "X".to_string(),
+                detail: detail.map(str::to_string),
+                symbol: None,
+            }])
+        };
+        assert_eq!(item(Some("now")).text_changes(&item(None)), None);
+        // A submenu's own label
+        let submenu = |label: &str| {
+            TrayMenu(vec![TrayItem::Submenu {
+                label: label.to_string(),
+                symbol: None,
+                items: vec![],
+            }])
+        };
+        assert_eq!(submenu("A").text_changes(&submenu("B")), None);
+    }
+
+    #[test]
     fn menu_ids_name_their_actions() {
+        let view = |view| TrayAction::Open(MenuCommand::ShowView { view });
         for (id, action) in [
             ("stop_timer", TrayAction::StopTimer),
             ("pause_timer", TrayAction::PauseTimer),
@@ -451,11 +1082,55 @@ mod tests {
             ("choose_task", TrayAction::ChooseTask),
             ("add_task", TrayAction::ChooseTask),
             ("show_app", TrayAction::ShowApp),
+            ("open_today", view(MenuView::Home)),
+            ("open_week", view(MenuView::Home)),
+            ("open_payouts", view(MenuView::Payouts)),
+            ("open_settings", TrayAction::Open(MenuCommand::Settings)),
             ("start_task_t1", TrayAction::StartTask("t1".to_string())),
         ] {
             assert_eq!(TrayAction::from_id(id), Some(action), "{}", id);
         }
         assert_eq!(TrayAction::from_id("quit"), None);
+    }
+
+    #[test]
+    fn the_apps_figures_read_as_it_sends_them() {
+        let today: TrayToday = serde_json::from_value(json!({
+            "day": "2026-03-02",
+            "money": "~$406",
+            "time": "3h 12m",
+            "countingFromMs": 1_772_455_680_000.5,
+            "timeMs": null,
+            "earning": { "baseCents": 28073, "perHourCents": 12500, "fromMs": 1_772_463_600_000_i64 },
+            "moneyCents": null,
+            "goalPercent": 101,
+            "week": { "money": "~$1,026", "time": "21h 5m", "goalPercent": null }
+        }))
+        .unwrap();
+        assert_eq!(today.earning.unwrap().per_hour_cents, 12_500.0);
+        assert_eq!(today.goal_percent, Some(101));
+        assert_eq!(today.week.goal_percent, None);
+        let line: TrayLine = serde_json::from_value(json!({
+            "title": "Withdrawal Open", "detail": "$1,100.00 available"
+        }))
+        .unwrap();
+        assert_eq!(line.title, "Withdrawal Open");
+    }
+
+    #[test]
+    fn task_names_stay_as_they_are() {
+        // The platform escapes what its menus would read as a mnemonic
+        let running = LiveTimer {
+            task_name: "R&D".to_string(),
+            ..live(false)
+        };
+        let named = Task {
+            name: "Q&A".to_string(),
+            ..favorite("b")
+        };
+        let menu = snapshot(Some(running), false, vec![named]).menu();
+        assert_eq!(menu.0[0], TrayItem::Header("R&D".to_string()));
+        assert_eq!(labels(&switch_items(&menu))[0], "start_task_b Q&A");
     }
 
     fn workspace_with(sessions: serde_json::Value, tasks: serde_json::Value) -> Workspace {
@@ -649,31 +1324,5 @@ mod tests {
 
         assert_eq!(last_used.get("a"), Some(&at(10)));
         assert_eq!(last_used.get("b"), Some(&at(40)));
-    }
-
-    #[test]
-    fn task_names_keep_their_ampersands() {
-        let named = |name: &str| Task {
-            name: name.to_string(),
-            ..favorite("a")
-        };
-        let running = LiveTimer {
-            task_name: "R&D".to_string(),
-            ..live(false)
-        };
-        let menu = snapshot(Some(running), false, vec![named("Q&A")]).menu();
-        assert_eq!(
-            menu.0[0],
-            TrayItem::Label("⏱️ Running: R&&D (01:30)".to_string())
-        );
-        let start = menu
-            .0
-            .iter()
-            .find_map(|item| match item {
-                TrayItem::Submenu { items, .. } => Some(items.clone()),
-                _ => None,
-            })
-            .unwrap();
-        assert_eq!(start[0], action("start_task_a", "★ Q&&A"));
     }
 }

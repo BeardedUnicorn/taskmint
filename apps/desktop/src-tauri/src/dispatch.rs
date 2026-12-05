@@ -12,6 +12,7 @@ use crate::google_sign_in::{self, ColorMode, GoogleClient};
 use crate::notifications::{self, Origin};
 use crate::platform::WithdrawalNotice;
 use crate::state::AppState;
+use crate::tray::model::{TrayLine, TrayToday};
 use crate::updates;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -42,10 +43,15 @@ enum Shell {
     SetNotificationPreferences {
         prefs: NotificationPrefs,
     },
+    /// Today's and this week's figures for the tray, or null for none. The
+    /// app sends them whenever their text changes.
+    SetTrayToday {
+        today: Option<TrayToday>,
+    },
     /// The tray's line about the next withdrawal, or null for none. The app
     /// sends it whenever it changes.
     SetTrayWithdrawal {
-        label: Option<String>,
+        withdrawal: Option<TrayLine>,
     },
     /// Resolves to whether it was shown (false when the user's settings
     /// don't allow it).
@@ -166,12 +172,13 @@ enum Shell {
     GetAppInfo {},
 }
 
-const SHELL_COMMANDS: [&str; 33] = [
+const SHELL_COMMANDS: [&str; 34] = [
     "set_idle_settings",
     "get_idle_support",
     "get_idle_pause",
     "resolve_idle_pause",
     "set_notification_preferences",
+    "set_tray_today",
     "set_tray_withdrawal",
     "show_desktop_notification",
     "schedule_notification",
@@ -241,8 +248,13 @@ fn run_shell(state: &AppState, shell: Shell) -> Result<Value, String> {
             crate::timer_notice::sync(state);
             Value::Null
         }
-        Shell::SetTrayWithdrawal { label } => {
-            state.with_tray_withdrawal_mut(|current| *current = label);
+        Shell::SetTrayToday { today } => {
+            state.with_tray_today_mut(|current| *current = today);
+            crate::tray::sync(state);
+            Value::Null
+        }
+        Shell::SetTrayWithdrawal { withdrawal } => {
+            state.with_tray_withdrawal_mut(|current| *current = withdrawal);
             crate::tray::sync(state);
             Value::Null
         }
@@ -471,21 +483,57 @@ mod tests {
     fn the_app_sets_and_clears_the_trays_withdrawal_line() {
         let f = fixture();
         assert!(crate::tray::start(&f.state));
-        let line = "Next withdrawal: Mon, Nov 10, 6:25 PM · $1,100.00";
+        let line =
+            json!({ "title": "Next Withdrawal", "detail": "Mon, Nov 10, 6:25 PM · $1,100.00" });
         assert_eq!(
-            run(&f, "set_tray_withdrawal", json!({ "label": line })),
+            run(&f, "set_tray_withdrawal", json!({ "withdrawal": line })),
             Ok(Value::Null)
         );
         let menu = f.platform.recorded().menus.last().cloned().unwrap();
-        assert!(menu
-            .0
-            .contains(&crate::tray::model::TrayItem::Label(format!("💰 {}", line))));
+        assert!(menu.0.iter().any(|item| matches!(
+            item,
+            crate::tray::model::TrayItem::Action { id, detail: Some(detail), .. }
+                if id == "open_payouts" && detail == "Mon, Nov 10, 6:25 PM · $1,100.00"
+        )));
 
         assert_eq!(
-            run(&f, "set_tray_withdrawal", json!({ "label": null })),
+            run(&f, "set_tray_withdrawal", json!({ "withdrawal": null })),
             Ok(Value::Null)
         );
-        assert_eq!(f.state.with_tray_withdrawal(|label| label.clone()), None);
+        assert_eq!(f.state.with_tray_withdrawal(|line| line.clone()), None);
+    }
+
+    #[test]
+    fn the_app_sets_and_clears_the_trays_figures() {
+        let f = fixture();
+        assert!(crate::tray::start(&f.state));
+        let day = taskmint_core::DayZone::Local.day((f.state.clock)());
+        let today = json!({
+            "day": day, "money": "$401", "time": "3h 12m",
+            "countingFromMs": null, "timeMs": 11_520_000, "earning": null,
+            "moneyCents": 40_073, "goalPercent": null,
+            "week": { "money": "$1,026", "time": "21h 5m", "goalPercent": null }
+        });
+        assert_eq!(
+            run(&f, "set_tray_today", json!({ "today": today })),
+            Ok(Value::Null)
+        );
+        let menu = f.platform.recorded().menus.last().cloned().unwrap();
+        assert!(menu.0.iter().any(|item| matches!(
+            item,
+            crate::tray::model::TrayItem::Action { id, detail: Some(detail), .. }
+                if id == "open_today" && detail == "3h 12m · $400.73"
+        )));
+
+        assert_eq!(
+            run(&f, "set_tray_today", json!({ "today": null })),
+            Ok(Value::Null)
+        );
+        assert_eq!(f.state.with_tray_today(|today| today.clone()), None);
+        assert_eq!(
+            run(&f, "set_tray_today", json!({ "today": { "day": day } })),
+            Err("Invalid arguments for set_tray_today: missing field `money`".to_string())
+        );
     }
 
     #[test]

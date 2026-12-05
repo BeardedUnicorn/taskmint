@@ -17,7 +17,7 @@ use super::{
 };
 use crate::app_menu::model::{Action, AppMenu};
 use crate::timer_notice::TimerNotice;
-use crate::tray::model::{TrayMenu, TrayStatus};
+use crate::tray::model::{TrayMenu, TrayStatus, TrayText};
 use serde_json::Value;
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -134,6 +134,29 @@ fn routed<R: tauri::Runtime>(
 
 /// The key of the notification's extra data that says what tapping it opens.
 pub const OPENS: &str = "opens";
+
+/// Tells the notification plugin the desktop notifications' buttons, the
+/// first time one is shown (it keeps them for the app's run). Each is a
+/// type of its own: one action shows as a button.
+#[cfg(desktop)]
+fn add_notification_buttons(app: &AppHandle) {
+    use crate::platform::NotificationButton;
+    use tauri_plugin_notification::{Action as Button, ActionType as Buttons};
+    static ADDED: std::sync::Once = std::sync::Once::new();
+    ADDED.call_once(|| {
+        let types = NotificationButton::all()
+            .into_iter()
+            .map(|button| {
+                Buttons::builder(button.id())
+                    .actions(vec![Button::builder(button.id(), button.label()).build()])
+                    .build()
+            })
+            .collect();
+        if let Err(e) = app.notification().register_action_types(types) {
+            log::error!("Failed to add the notifications' buttons: {}", e);
+        }
+    });
+}
 
 /// Creates TaskMint's channels, which the phone's settings list under the
 /// app: the system drops a notification for a channel that doesn't exist.
@@ -536,7 +559,8 @@ mod desktop {
         ICON_TRAY_FALLBACK, ICON_TRAY_PRIMARY, ICON_TRAY_TEMPLATE, TRAY_TOOLTIP_APP_NAME,
     };
     use crate::platform::{AvailableUpdate, DownloadEvent};
-    use crate::tray::model::{TrayItem, TrayMenu, TrayStatus};
+    use crate::tray::model::{TrayItem, TrayMenu, TrayStatus, TraySymbol, TrayText};
+    use crate::utils::menu_text;
     use std::collections::HashMap;
     use std::future::Future;
     use std::path::PathBuf;
@@ -553,6 +577,11 @@ mod desktop {
     #[derive(Default)]
     pub struct DesktopParts {
         tray: Mutex<Option<TrayIcon>>,
+        /// The tray menu's items whose text can change in place, by id, with
+        /// their symbols (where Tauri draws it; macOS keeps its own,
+        /// macos_tray.rs).
+        #[cfg_attr(target_os = "macos", allow(dead_code))]
+        tray_items: Mutex<KeptItems>,
         /// The menu bar's items the app answers, to relabel in place.
         app_menu: Mutex<AppMenuItems>,
         /// The update the last check found, for install_update.
@@ -570,22 +599,55 @@ mod desktop {
         })
     }
 
-    fn menu_item(app: &AppHandle, item: &TrayItem) -> tauri::Result<Box<dyn IsMenuItem<Wry>>> {
+    /// The tray menu's actions as Tauri drew them, and their symbols.
+    type KeptItems = HashMap<String, (MenuItem<Wry>, Option<TraySymbol>)>;
+
+    /// An item's text where the menu has no symbols or second lines
+    /// (Windows, Linux): a favorite's star first, the second line after.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    fn plain_text(label: &str, detail: Option<&str>, symbol: Option<TraySymbol>) -> String {
+        let star = match symbol {
+            Some(TraySymbol::Favorite) => "★ ",
+            _ => "",
+        };
+        match detail {
+            Some(detail) => menu_text(&format!("{}{} · {}", star, label, detail)),
+            None => menu_text(&format!("{}{}", star, label)),
+        }
+    }
+
+    /// The tray's items as Tauri's (Windows, Linux), keeping the actions'.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    fn menu_item(
+        app: &AppHandle,
+        item: &TrayItem,
+        kept: &mut KeptItems,
+    ) -> tauri::Result<Box<dyn IsMenuItem<Wry>>> {
         Ok(match item {
-            TrayItem::Label(label) => Box::new(MenuItem::new(app, label, false, None::<&str>)?),
+            TrayItem::Header(text) => {
+                Box::new(MenuItem::new(app, menu_text(text), false, None::<&str>)?)
+            }
             // with_id: MenuItem::new's last argument is an accelerator, not an id
-            TrayItem::Action { id, label } => {
-                Box::new(MenuItem::with_id(app, id, label, true, None::<&str>)?)
+            TrayItem::Action {
+                id,
+                label,
+                detail,
+                symbol,
+            } => {
+                let text = plain_text(label, detail.as_deref(), *symbol);
+                let item = MenuItem::with_id(app, id, text, true, None::<&str>)?;
+                kept.insert(id.clone(), (item.clone(), *symbol));
+                Box::new(item)
             }
             TrayItem::Separator => Box::new(PredefinedMenuItem::separator(app)?),
-            TrayItem::Submenu { label, items } => {
-                let submenu = Submenu::new(app, label, true)?;
+            TrayItem::Submenu { label, items, .. } => {
+                let submenu = Submenu::new(app, menu_text(label), true)?;
                 for item in items {
-                    submenu.append(menu_item(app, item)?.as_ref())?;
+                    submenu.append(menu_item(app, item, kept)?.as_ref())?;
                 }
                 Box::new(submenu)
             }
-            TrayItem::Quit => Box::new(PredefinedMenuItem::quit(app, Some("Quit"))?),
+            TrayItem::Quit => Box::new(PredefinedMenuItem::quit(app, Some("Quit TaskMint"))?),
         })
     }
 
@@ -656,10 +718,15 @@ mod desktop {
         Ok((bar, actions))
     }
 
-    fn build_menu(app: &AppHandle, menu: &TrayMenu) -> tauri::Result<Menu<Wry>> {
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    fn build_menu(
+        app: &AppHandle,
+        menu: &TrayMenu,
+        kept: &mut KeptItems,
+    ) -> tauri::Result<Menu<Wry>> {
         let built = Menu::new(app)?;
         for item in &menu.0 {
-            built.append(menu_item(app, item)?.as_ref())?;
+            built.append(menu_item(app, item, kept)?.as_ref())?;
         }
         Ok(built)
     }
@@ -703,17 +770,27 @@ mod desktop {
         }
 
         pub fn render_tray(&self, app: &AppHandle, menu: &TrayMenu) -> Result<(), String> {
-            let built = build_menu(app, menu).map_err(text)?;
             if let Some(tray) = self.tray() {
-                return tray.set_menu(Some(built)).map_err(text);
+                return self.show_tray_menu(app, &tray, menu);
             }
+            let tray = self.create_tray(app)?;
+            let shown = self.show_tray_menu(app, &tray, menu);
+            if shown.is_err() {
+                // No menu, no tray: the window then closes as usual
+                app.remove_tray_by_id(tray.id());
+                *self.tray.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            }
+            shown
+        }
+
+        /// The tray icon, with no menu yet.
+        fn create_tray(&self, app: &AppHandle) -> Result<TrayIcon, String> {
             let handle = app.clone();
             let builder = match tray_template() {
                 Some(template) => TrayIconBuilder::new().icon(template).icon_as_template(true),
                 None => TrayIconBuilder::new().icon(tray_icon().map_err(text)?),
             };
             let icon = builder
-                .menu(&built)
                 .tooltip(TRAY_TOOLTIP_APP_NAME)
                 .on_tray_icon_event(move |_tray, event| {
                     if let TrayIconEvent::DoubleClick { .. } = event {
@@ -724,8 +801,68 @@ mod desktop {
                 })
                 .build(app)
                 .map_err(text)?;
-            *self.tray.lock().unwrap_or_else(|e| e.into_inner()) = Some(icon);
+            *self.tray.lock().unwrap_or_else(|e| e.into_inner()) = Some(icon.clone());
+            Ok(icon)
+        }
+
+        /// macOS builds its own (macos_tray.rs), on the main thread.
+        #[cfg(target_os = "macos")]
+        fn show_tray_menu(
+            &self,
+            _app: &AppHandle,
+            tray: &TrayIcon,
+            menu: &TrayMenu,
+        ) -> Result<(), String> {
+            let menu = menu.clone();
+            tray.with_inner_tray_icon(move |inner| {
+                let built = crate::platform::macos_tray::build(&menu)?;
+                inner.set_menu(Some(Box::new(built)));
+                Ok(())
+            })
+            .map_err(text)?
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        fn show_tray_menu(
+            &self,
+            app: &AppHandle,
+            tray: &TrayIcon,
+            menu: &TrayMenu,
+        ) -> Result<(), String> {
+            let mut kept = HashMap::new();
+            let built = build_menu(app, menu, &mut kept).map_err(text)?;
+            tray.set_menu(Some(built)).map_err(text)?;
+            *self.tray_items.lock().unwrap_or_else(|e| e.into_inner()) = kept;
             Ok(())
+        }
+
+        pub fn update_tray(&self, changes: &[TrayText]) -> Result<(), String> {
+            let Some(tray) = self.tray() else {
+                return Err("there's no tray icon".to_string());
+            };
+            #[cfg(target_os = "macos")]
+            {
+                let changes = changes.to_vec();
+                tray.with_inner_tray_icon(move |_| crate::platform::macos_tray::update(&changes))
+                    .map_err(text)
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = tray;
+                // Out of the lock: Tauri runs menu calls on the main thread
+                let kept = self
+                    .tray_items
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                for change in changes {
+                    if let Some((item, symbol)) = kept.get(&change.id) {
+                        item.set_text(plain_text(&change.label, change.detail.as_deref(), *symbol))
+                            .map_err(text)?;
+                    }
+                }
+                Ok(())
+            }
         }
 
         pub fn set_tray_status(&self, status: &TrayStatus) -> Result<(), String> {
@@ -734,8 +871,15 @@ mod desktop {
             };
             tray.set_tooltip(Some(&status.tooltip)).map_err(text)?;
             // macOS shows a title beside the icon
-            if cfg!(target_os = "macos") {
-                tray.set_title(status.title.as_deref()).map_err(text)?;
+            #[cfg(target_os = "macos")]
+            {
+                let status = status.clone();
+                tray.with_inner_tray_icon(move |inner| {
+                    if let Some(item) = inner.ns_status_item() {
+                        crate::platform::macos_tray::show_status(&item, &status);
+                    }
+                })
+                .map_err(text)?;
             }
             Ok(())
         }
@@ -833,7 +977,7 @@ mod mobile {
     use crate::app_menu::model::{Action, AppMenu};
     use crate::environment::Environment;
     use crate::platform::{AvailableUpdate, DownloadEvent};
-    use crate::tray::model::{TrayMenu, TrayStatus};
+    use crate::tray::model::{TrayMenu, TrayStatus, TrayText};
     use std::path::PathBuf;
     use std::sync::Mutex;
     use std::time::Duration;
@@ -856,6 +1000,10 @@ mod mobile {
         }
 
         pub fn render_tray(&self, _app: &AppHandle, _menu: &TrayMenu) -> Result<(), String> {
+            Err(missing("The system tray"))
+        }
+
+        pub fn update_tray(&self, _changes: &[TrayText]) -> Result<(), String> {
             Err(missing("The system tray"))
         }
 
@@ -948,6 +1096,13 @@ impl Platform for TauriPlatform {
             .body(&notification.body)
             .large_body(&notification.body);
         let mut builder = routed(builder, notification.channel, notification.opens);
+        // A desktop's button acts where the user is (a phone's reminders have
+        // none: the running timer's notification has its own)
+        #[cfg(desktop)]
+        if let Some(button) = notification.button {
+            add_notification_buttons(&self.app);
+            builder = builder.action_type_id(button.id());
+        }
         if notification.sound {
             builder = builder.sound(SOUND);
         }
@@ -1057,6 +1212,10 @@ impl Platform for TauriPlatform {
 
     fn render_tray(&self, menu: &TrayMenu) -> Result<(), String> {
         self.desktop.render_tray(&self.app, menu)
+    }
+
+    fn update_tray(&self, changes: &[TrayText]) -> Result<(), String> {
+        self.desktop.update_tray(changes)
     }
 
     fn set_tray_status(&self, status: &TrayStatus) -> Result<(), String> {

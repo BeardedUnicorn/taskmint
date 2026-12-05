@@ -54,27 +54,12 @@ export interface GoalMilestone {
   body: string;
 }
 
-/** Each milestone's title: the daily goal's as they always were, the weekly goal's saying so. */
-const MILESTONE_TITLES: Record<GoalPeriod, { half: string; most: string; reached: string; crushed: string }> = {
-  day: {
-    half: 'Halfway to your goal!',
-    most: "You're 75% there!",
-    reached: 'Goal Achieved!',
-    crushed: 'Goal CRUSHED!',
-  },
-  week: {
-    half: 'Halfway to your weekly goal!',
-    most: "You're 75% there this week!",
-    reached: 'Weekly Goal Achieved!',
-    crushed: 'Weekly Goal CRUSHED!',
-  },
-};
-
 /**
  * The milestone to announce now, if any: the highest tier reached that is
  * above the last one announced this period. Jumping straight past several
  * tiers sends only the highest (and reaching 100% and 125% at once sends only
- * "achieved", so "crushed" doesn't follow a second later).
+ * "reached", so "past" doesn't follow a second later). Plain words, the
+ * money first: "Halfway to today's goal" / "$50.00 of $100.00 earned."
  */
 export function nextGoalMilestone(
   progress: Pick<GoalProgressData, 'percent' | 'earned' | 'target' | 'currency'>,
@@ -84,35 +69,34 @@ export function nextGoalMilestone(
   const last = lastNotifiedPercent > 100 ? EXCEEDED_TIER : lastNotifiedPercent;
   const { percent, earned, target, currency } = progress;
   const money = (amount: number) => formatCurrency(amount, currency);
-  const titles = MILESTONE_TITLES[period];
-  const { adjective, now } = GOAL_PERIOD_WORDS[period];
+  const { now, Now } = GOAL_PERIOD_WORDS[period];
 
   if (percent >= 100 && last < 100) {
     return {
       tier: percent >= EXCEEDED_TIER ? EXCEEDED_TIER : 100,
-      title: titles.reached,
-      body: `Fantastic job! You've reached your ${adjective} target of ${money(target)}!`,
+      title: `${Now}'s goal reached`,
+      body: `${money(earned)} earned.`,
     };
   }
   if (percent >= EXCEEDED_TIER && last < EXCEEDED_TIER) {
     return {
       tier: EXCEEDED_TIER,
-      title: titles.crushed,
-      body: `Amazing! You've exceeded your ${adjective} target by ${money(earned - target)}. You're on fire ${now}!`,
+      title: `Past ${now}'s goal`,
+      body: `${money(earned)} earned, ${money(earned - target)} over.`,
     };
   }
   if (percent >= 75 && percent < 100 && last < 75) {
     return {
       tier: 75,
-      title: titles.most,
-      body: `You've earned ${money(earned)} of your ${money(target)} ${adjective} target. Almost at your goal!`,
+      title: `75% of ${now}'s goal`,
+      body: `${money(earned)} of ${money(target)} earned, ${money(target - earned)} to go.`,
     };
   }
   if (percent >= 50 && percent < 75 && last < 50) {
     return {
       tier: 50,
-      title: titles.half,
-      body: `You've earned ${money(earned)} of your ${money(target)} ${adjective} target. Keep up the great work!`,
+      title: `Halfway to ${now}'s goal`,
+      body: `${money(earned)} of ${money(target)} earned.`,
     };
   }
   return null;

@@ -51,9 +51,12 @@ export function goalAlarmOf(id: number): { period: GoalPeriod; tier: number } | 
   return null;
 }
 
-/** "Writing's timer has been running for 4h 0m.", as the desktop's reminder says it. */
-function longRunBody(task: string, hours: number): string {
-  return `${task}'s timer has been running for ${formatDurationCompact(hours * HOUR_MS)}.`;
+/** "Still working on Writing?" / "Its timer has been running for 4h 0m.", as the desktop's reminder says it. */
+function longRunText(task: string, hours: number): { title: string; body: string } {
+  return {
+    title: `Still working on ${task}?`,
+    body: `Its timer has been running for ${formatDurationCompact(hours * HOUR_MS)}.`,
+  };
 }
 
 /** The long-run reminder: when the running timer reaches `hours` (0: off) of tracked time. */
@@ -65,8 +68,8 @@ export function longRunAlarm(sessions: TaskSession[], hours: number, nowMs: numb
     const atMs = nowMs - getInstanceElapsedMs(instance, nowMs) + hours * HOUR_MS;
     // Already past it: the reminder was due before (it reminds once a run)
     if (atMs <= nowMs) return null;
-    const body = longRunBody(instanceTaskName(instance, session), hours);
-    return { id: LONG_RUN_REMINDER_ID, atMs, kind: 'longRun', title: 'Still working?', body };
+    const text = longRunText(instanceTaskName(instance, session), hours);
+    return { id: LONG_RUN_REMINDER_ID, atMs, kind: 'longRun', ...text };
   }
   return null;
 }

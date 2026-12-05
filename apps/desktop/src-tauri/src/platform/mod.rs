@@ -5,7 +5,7 @@
 
 use crate::app_menu::model::{Action, AppMenu};
 use crate::timer_notice::TimerNotice;
-use crate::tray::model::{TrayMenu, TrayStatus};
+use crate::tray::model::{TrayMenu, TrayStatus, TrayText};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -14,6 +14,9 @@ use std::path::{Path, PathBuf};
 use taskmint_core::shell::MenuCommand;
 
 pub mod os;
+// The tray as macOS draws its own menus (os.rs calls it)
+#[cfg(target_os = "macos")]
+mod macos_tray;
 
 #[cfg(test)]
 pub mod fake;
@@ -52,6 +55,47 @@ pub enum Channel {
     Activity,
 }
 
+/// A button a desktop's notification offers, acting on the live timer
+/// without opening the app (notifications::performed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotificationButton {
+    /// The long-run reminder's.
+    StopTimer,
+    /// The idle pause's: resumes, leaving out the time away.
+    Resume,
+}
+
+impl NotificationButton {
+    const ALL: [NotificationButton; 2] =
+        [NotificationButton::StopTimer, NotificationButton::Resume];
+
+    /// Its id, which the system reports back when it's pressed.
+    pub fn id(self) -> &'static str {
+        match self {
+            NotificationButton::StopTimer => "stop-timer",
+            NotificationButton::Resume => "resume-timer",
+        }
+    }
+
+    #[cfg_attr(mobile, allow(dead_code))]
+    pub fn label(self) -> &'static str {
+        match self {
+            NotificationButton::StopTimer => "Stop Timer",
+            NotificationButton::Resume => "Resume",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<NotificationButton> {
+        Self::ALL.into_iter().find(|button| button.id() == id)
+    }
+
+    /// Every one, for the system to know them before any is shown.
+    #[cfg_attr(mobile, allow(dead_code))]
+    pub fn all() -> [NotificationButton; 2] {
+        Self::ALL
+    }
+}
+
 /// An OS notification to show now.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShownNotification {
@@ -66,6 +110,9 @@ pub struct ShownNotification {
     pub channel: Channel,
     /// What tapping it opens in the app (None: the app as it was).
     pub opens: Option<MenuCommand>,
+    /// Its button, on a desktop.
+    #[cfg_attr(mobile, allow(dead_code))]
+    pub button: Option<NotificationButton>,
 }
 
 /// An OS notification set to show later, by the system itself, so it shows
@@ -175,6 +222,8 @@ pub trait Platform: Send + Sync {
     /// Shows `menu` in the tray, creating the tray icon the first time. An
     /// error then means there's no tray this session.
     fn render_tray(&self, menu: &TrayMenu) -> Result<(), String>;
+    /// Puts new text into the menu shown (an open one stays open).
+    fn update_tray(&self, changes: &[TrayText]) -> Result<(), String>;
     fn set_tray_status(&self, status: &TrayStatus) -> Result<(), String>;
     /// Whether the tray icon exists (closing the window then hides it).
     fn has_tray(&self) -> bool;

@@ -19,14 +19,18 @@
 //! (`id_of`) that says which page it opens (`kind_of`).
 
 use crate::events::{emit_quiet, NOTIFICATION_OPENED, NOTIFICATION_POSTED};
-use crate::platform::{Channel, ScheduledNotification, ShownNotification, WithdrawalNotice};
+use crate::platform::{
+    Channel, NotificationButton, ScheduledNotification, ShownNotification, WithdrawalNotice,
+};
 use crate::state::{AppState, Shell};
 use crate::timer_notice::{self, TIMER_NOTICE_ID};
+use crate::tray::{self, model::TrayAction};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use taskmint_core::contract::{
-    DAILY_SUMMARY_ID, GOAL_MILESTONE_ID, LONG_RUN_REMINDER_ID, WEEKLY_GOAL_MILESTONE_ID,
-    WITHDRAWAL_NOTICE_ID, WITHDRAWAL_REMINDER_ID, WITHDRAWAL_REMINDER_SLOTS,
+    DAILY_SUMMARY_ID, GOAL_MILESTONE_ID, IDLE_CHOICE_DISCARD_RESUME, LONG_RUN_REMINDER_ID,
+    WEEKLY_GOAL_MILESTONE_ID, WITHDRAWAL_NOTICE_ID, WITHDRAWAL_REMINDER_ID,
+    WITHDRAWAL_REMINDER_SLOTS,
 };
 use taskmint_core::notifications::NotificationKind;
 use taskmint_core::shell::{MenuCommand, MenuView};
@@ -130,6 +134,16 @@ pub fn opens(kind: NotificationKind) -> Option<MenuCommand> {
     }
 }
 
+/// The button a kind of notification offers on a desktop: what it asks
+/// about, done from the notification itself.
+pub fn button_of(kind: NotificationKind) -> Option<NotificationButton> {
+    match kind {
+        NotificationKind::LongRun => Some(NotificationButton::StopTimer),
+        NotificationKind::IdlePause => Some(NotificationButton::Resume),
+        _ => None,
+    }
+}
+
 /// Show a notification if the preferences allow it. Returns whether it was
 /// shown (the app falls back to a toast when it wasn't).
 pub fn post(
@@ -151,6 +165,7 @@ pub fn post(
         sound: prefs.sound,
         channel: channel_of(kind),
         opens: opens(kind),
+        button: button_of(kind),
     };
     if let Err(e) = shell.platform.notify(&notification) {
         log::warn!("Failed to show a notification: {}", e);
@@ -231,11 +246,19 @@ pub fn cancel(shell: &Shell, id: i32) {
 
 /// The system reported `action` (a tap, a button, a swipe away) on the
 /// notification `id`; `opens` is what the notification said tapping it
-/// opens. A tap brings the app forward, on the page it's about. The running
+/// opens. A tap brings the app forward, on the page it's about; a desktop
+/// notification's button does what it says where the user is. The running
 /// timer's notification has buttons of its own (timer_notice).
 pub fn performed(state: &AppState, action: &str, id: Option<i32>, opens: Option<MenuCommand>) {
     if id == Some(TIMER_NOTICE_ID) {
         return timer_notice::performed(state, action);
+    }
+    if let Some(button) = NotificationButton::from_id(action) {
+        let action = match button {
+            NotificationButton::StopTimer => TrayAction::StopTimer,
+            NotificationButton::Resume => TrayAction::ResolveIdle(IDLE_CHOICE_DISCARD_RESUME),
+        };
+        return tray::run(state, action);
     }
     if action != TAPPED {
         return;
@@ -291,6 +314,7 @@ mod tests {
                 opens: Some(MenuCommand::ShowView {
                     view: MenuView::Sessions
                 }),
+                button: Some(NotificationButton::StopTimer),
             }]
         );
         assert_eq!(
@@ -549,6 +573,51 @@ mod tests {
                 view: MenuView::Sessions
             })
         );
+    }
+
+    #[test]
+    fn a_notifications_button_acts_where_the_user_is() {
+        let f = fixture();
+        f.state
+            .backend
+            .call_named(
+                "set_app_record",
+                json!({ "key": "predefinedTasks", "value": [
+                    { "id": "t1", "name": "Writing", "createdAt": "x", "updatedAt": "x" }
+                ] }),
+            )
+            .unwrap();
+        f.state
+            .backend
+            .call_named(
+                "start_task",
+                json!({ "taskId": "t1", "taskName": "Writing" }),
+            )
+            .unwrap();
+        let running = || crate::tray::snapshot(&f.state).is_running();
+        assert!(running());
+
+        // "Resume" with no away question pending: nothing to resume
+        performed(&f.state, "resume-timer", None, None);
+        assert!(running());
+        // "Stop Timer" on the long-run reminder, without opening the app
+        performed(&f.state, "stop-timer", None, None);
+        assert!(crate::tray::snapshot(&f.state).live.is_none());
+        assert_eq!(f.platform.recorded().windows_shown, 0);
+    }
+
+    #[test]
+    fn only_the_timers_reminders_have_buttons() {
+        assert_eq!(
+            button_of(NotificationKind::IdlePause),
+            Some(NotificationButton::Resume)
+        );
+        assert_eq!(button_of(NotificationKind::GoalMilestone), None);
+        for button in NotificationButton::all() {
+            assert_eq!(NotificationButton::from_id(button.id()), Some(button));
+            assert!(!button.label().is_empty());
+        }
+        assert_eq!(NotificationButton::from_id(TAPPED), None);
     }
 
     #[test]

@@ -92,7 +92,7 @@ describe('buildDailySummary', () => {
   it('says under a minute for a moment of tracking', () => {
     const blink = finished('s-1', 'task-1', at(9), 30 / 3600);
     expect(buildDailySummary({ sessions: [blink], tasks, goal: null, date: '2026-10-14', nowMs })?.title).toBe(
-      'Today: under a minute tracked'
+      'Today: under a minute · $0.50'
     );
   });
 
@@ -114,8 +114,8 @@ describe('buildDailySummary', () => {
       })
     );
     expect(buildDailySummary({ sessions: [mixed], tasks, goal: null, date: '2026-10-14', nowMs })).toEqual({
-      title: 'Today: 3h 0m tracked',
-      message: '$150.00 earned across 2 tasks',
+      title: 'Today: 3h 0m · $150.00',
+      message: '2 tasks',
     });
   });
 
@@ -126,8 +126,8 @@ describe('buildDailySummary', () => {
       finished('s-old', 'task-1', new Date(2026, 9, 13, 9), 3),
     ];
     expect(buildDailySummary({ sessions, tasks, goal: null, date: '2026-10-14', nowMs })).toEqual({
-      title: 'Today: 3h 30m tracked',
-      message: '$165.00 earned across 2 tasks',
+      title: 'Today: 3h 30m · $165.00',
+      message: '2 tasks',
     });
   });
 
@@ -154,8 +154,8 @@ describe('buildDailySummary', () => {
       nowMs,
     });
     expect(summary).toEqual({
-      title: 'Today: 2h 30m tracked',
-      message: '€150.00 earned across 1 task · 75% of your €200.00 daily goal · a timer is still running',
+      title: 'Today: 2h 30m · €150.00',
+      message: '1 task · 75% of your €200.00 daily goal · a timer is still running',
     });
   });
 
@@ -174,9 +174,7 @@ describe('buildDailySummary', () => {
       date: '2026-10-14',
       nowMs,
     });
-    expect(summary?.message).toBe(
-      '$120.00 earned across 1 task · 60% of your $200.00 daily goal · 30% of your $1,000.00 weekly goal'
-    );
+    expect(summary?.message).toBe('1 task · 60% of your $200.00 daily goal · 30% of your $1,000.00 weekly goal');
     // A weekly goal alone, and one turned off
     expect(
       buildDailySummary({
@@ -187,7 +185,7 @@ describe('buildDailySummary', () => {
         date: '2026-10-14',
         nowMs,
       })?.message
-    ).toBe('$120.00 earned across 1 task · 30% of your $1,000.00 weekly goal');
+    ).toBe('1 task · 30% of your $1,000.00 weekly goal');
     expect(
       buildDailySummary({
         sessions,
@@ -197,7 +195,7 @@ describe('buildDailySummary', () => {
         date: '2026-10-14',
         nowMs,
       })?.message
-    ).toBe('$120.00 earned across 1 task');
+    ).toBe('1 task');
   });
 
   it('leaves out a disabled goal', () => {
@@ -208,7 +206,7 @@ describe('buildDailySummary', () => {
       date: '2026-10-14',
       nowMs,
     });
-    expect(summary).toEqual({ title: 'Today: 45m tracked', message: '$45.00 earned across 1 task' });
+    expect(summary).toEqual({ title: 'Today: 45m · $45.00', message: '1 task' });
   });
 });
 
@@ -248,8 +246,8 @@ describe('useDailySummary', () => {
     expect(mockNotify).toHaveBeenCalledWith({
       category: 'dailySummary',
       severity: 'info',
-      title: 'Today: 2h 0m tracked',
-      message: '$120.00 earned across 1 task',
+      title: 'Today: 2h 0m · $120.00',
+      message: '1 task',
       actions: [{ label: 'Open History', view: 'history' }],
     });
     expect(readLocal(DAILY_SUMMARY_LAST_SENT_KEY, null)).toBe('2026-10-14');

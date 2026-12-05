@@ -130,10 +130,21 @@ export interface FolderBackupPlatform {
   read(folder: string, name: string): Promise<string>;
 }
 
-/** The system tray's menu (desktop). */
+/** A row of the tray's menu: its title and the smaller line under it. */
+export interface TrayLine {
+  title: string;
+  detail: string;
+}
+
+/** Today's and this week's figures for the tray: the widgets' (`WidgetSnapshot['today']`), with their day. */
+export type TrayToday = WidgetSnapshot['today'] & Pick<WidgetSnapshot, 'day'>;
+
+/** The system tray: the menu bar's item and its menu (desktop). */
 export interface TrayPlatform {
-  /** The menu's line about the next withdrawal; null removes it. */
-  setWithdrawalLabel(label: string | null): Promise<void>;
+  /** Today's and this week's figures: the title beside the icon and the menu's rows. The tray counts a running timer's up itself. */
+  setToday(today: TrayToday): Promise<void>;
+  /** The menu's row about the next withdrawal; null removes it. */
+  setWithdrawal(line: TrayLine | null): Promise<void>;
 }
 
 /**

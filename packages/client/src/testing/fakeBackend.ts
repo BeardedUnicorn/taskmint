@@ -145,7 +145,8 @@ export function createFakeBackend({ capabilities, without = [] }: FakeBackendOpt
       read: vi.fn(async () => '{}'),
     },
     tray: {
-      setWithdrawalLabel: vi.fn(async () => undefined),
+      setToday: vi.fn(async () => undefined),
+      setWithdrawal: vi.fn(async () => undefined),
     },
     systemBars: {
       setTheme: vi.fn(),

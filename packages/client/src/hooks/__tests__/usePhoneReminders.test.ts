@@ -97,7 +97,7 @@ describe('usePhoneReminders', () => {
     expect(scheduled()).toEqual([LONG_RUN_REMINDER_ID, DAILY_SUMMARY_ID, ...GOAL_IDS, ...WEEKLY_IDS]);
     expect(fakeBackend().platform.notifications.schedule.mock.calls[0][0]).toMatchObject({
       atMs: START + 4 * HOUR,
-      title: 'Still working?',
+      title: 'Still working on Writing?',
     });
 
     // Nothing changed, and a minute later nothing changed either
@@ -121,8 +121,8 @@ describe('usePhoneReminders', () => {
       id: WEEKLY_GOAL_MILESTONE_ID,
       atMs: NOW + 11.5 * HOUR,
       kind: 'weeklyGoalMilestone',
-      title: 'Halfway to your weekly goal!',
-      body: "You've earned $250.00 of your $500.00 weekly target. Keep up the great work!",
+      title: "Halfway to this week's goal",
+      body: '$250.00 of $500.00 earned.',
     });
   });
 

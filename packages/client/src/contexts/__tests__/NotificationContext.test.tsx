@@ -297,7 +297,7 @@ describe('NotificationProvider', () => {
     });
 
     await waitFor(() => expect(mockDeliver).toHaveBeenCalledTimes(1));
-    expect(mockDeliver).toHaveBeenCalledWith('error', 'TaskMint', 'Sync failed');
+    expect(mockDeliver).toHaveBeenCalledWith('error', 'Something went wrong', 'Sync failed');
   });
 
   it('sends nothing, nor keeps it, when its category is off and you are away', () => {

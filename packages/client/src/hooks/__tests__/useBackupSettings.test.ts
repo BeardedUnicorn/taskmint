@@ -369,7 +369,7 @@ describe('useBackupSettings', () => {
       await run();
       expect(notice()).toMatchObject({
         title: 'Automatic backup failed',
-        message: 'Disk full. It will be retried every hour.',
+        message: 'Disk full. TaskMint tries again every hour.',
         actions: [
           expect.objectContaining({ label: 'Retry' }),
           { label: 'Backup settings', view: 'settings', section: 'backups' },
@@ -382,7 +382,7 @@ describe('useBackupSettings', () => {
 
       folders().write.mockResolvedValue({ success: false, error: 'Folder gone', timestamp: 'now' });
       await run();
-      expect(notice(1)).toMatchObject({ message: 'Folder gone. It will be retried every hour.' });
+      expect(notice(1)).toMatchObject({ message: 'Folder gone. TaskMint tries again every hour.' });
 
       // A day on, the same failure is announced again
       stored(BACKUP_FAILURE_NOTICE_KEY, { message: 'Folder gone', at: Date.now() - DAY_MS });

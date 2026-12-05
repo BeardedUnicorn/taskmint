@@ -1,6 +1,7 @@
 /**
  * Sends the home-screen widgets (Android) what they show: Today, Payouts,
- * the Calendar agenda and the This week chart (widgets/widgetSnapshot).
+ * the Calendar agenda and the This week chart (widgets/widgetSnapshot); and
+ * the desktop's tray its part, today's and this week's figures.
  * Worked out here, where the money math is, and sent only when its text
  * changes: money in whole dollars and time in minutes, so a running timer
  * sends a new snapshot about once a minute rather than every second (the
@@ -13,7 +14,7 @@
  */
 
 import { useEffect, useMemo, useRef } from 'react';
-import { getBackend } from '../backend';
+import { getBackend, type WidgetSnapshot } from '../backend';
 import { getCloudSync } from '../cloud';
 import { goalForDay } from '../components/pages/calendar/calendarMonth';
 import { useSessionManagementContext } from '../contexts/SessionManagementContext';
@@ -56,6 +57,16 @@ export function useHomeWidgets(): void {
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [ready, snapshot]);
+
+  // The desktop's menu bar shows today's figures as the widgets do (and
+  // counts a running timer's up itself between sends)
+  useEffect(() => {
+    if (!ready) return;
+    const { day, today } = JSON.parse(snapshot) as WidgetSnapshot;
+    getBackend()
+      .platform.tray?.setToday({ day, ...today })
+      .catch(error => console.warn("Failed to send the tray today's figures:", error));
   }, [ready, snapshot]);
 
   // The timer's notification follows the same switch with the app closed

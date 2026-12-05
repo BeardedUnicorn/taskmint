@@ -110,13 +110,41 @@ describe('useHomeWidgets', () => {
     visibility.mockRestore();
   });
 
+  it('sends the tray today’s figures with their day, as they change', async () => {
+    const data = { payout: payout({ isLoading: true }) };
+    const { rerender } = render(data);
+    const { setToday } = fakeBackend().platform.tray;
+    expect(setToday).not.toHaveBeenCalled();
+
+    data.payout = payout();
+    rerender();
+    expect(setToday).toHaveBeenCalledTimes(1);
+    expect(setToday.mock.calls[0][0]).toMatchObject({
+      day: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      money: '~$46',
+      week: { goalPercent: 13 },
+    });
+    data.payout = payout({ cells: [cell({ estimatedCents: 9_900, trackedMs: 300 * MINUTE })] });
+    rerender();
+    expect(setToday).toHaveBeenCalledTimes(2);
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    setToday.mockRejectedValueOnce(new Error('no tray'));
+    data.payout = payout({ cells: [cell({ estimatedCents: 12_000, trackedMs: 360 * MINUTE })] });
+    rerender();
+    await vi.waitFor(() =>
+      expect(warn).toHaveBeenCalledWith("Failed to send the tray today's figures:", new Error('no tray'))
+    );
+    warn.mockRestore();
+  });
+
   it('tells the phone’s own sync whether the timer’s notification is wanted', () => {
     render({ payout: payout() });
     expect(fakeBackend().platform.backgroundSync.setTimerNotice.mock.calls).toEqual([[true]]);
   });
 
   it('does nothing where there are no widgets', () => {
-    installFakeBackendForTest({ without: ['widgets', 'backgroundSync'] });
+    installFakeBackendForTest({ without: ['widgets', 'backgroundSync', 'tray'] });
     expect(() => render({ payout: payout() })).not.toThrow();
   });
 

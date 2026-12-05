@@ -11,6 +11,7 @@ use crate::events::{emit_quiet, MENU_COMMAND};
 use crate::state::AppState;
 use crate::tray::{self, model::TrayAction};
 use model::{AppMenu, AppMenuAction, MenuOs};
+use taskmint_core::shell::MenuCommand;
 
 /// The Timer items' state: the live timer, if any.
 fn build(state: &AppState, os: MenuOs) -> AppMenu {
@@ -61,13 +62,16 @@ pub fn handle_menu_event(state: &AppState, id: &str) {
     }
 }
 
+/// Opens one of the app's pages or dialogs (the menu bar's and the tray's
+/// items do), bringing its window forward: it may be hidden to the tray.
+pub(crate) fn open(state: &AppState, command: MenuCommand) {
+    emit_quiet(state, MENU_COMMAND, command);
+    state.platform.show_main_window();
+}
+
 fn run(state: &AppState, action: AppMenuAction) {
     match action {
-        AppMenuAction::Command(command) => {
-            emit_quiet(state, MENU_COMMAND, command);
-            // It may be hidden to the tray
-            state.platform.show_main_window();
-        }
+        AppMenuAction::Command(command) => open(state, command),
         AppMenuAction::Link(link) => {
             if let Err(e) = crate::about::open_link(state, link) {
                 log::error!("Failed to open {:?} from the menu bar: {}", link, e);

@@ -142,20 +142,33 @@ Note anything that fails with the build, the OS version and what you saw.
 - [ ] **Open in the browser.** Settings → Cloud sync → Continue with Google
       (a build with the Google client in `.env`) opens Google's sign-in in
       the default browser.
-- [ ] **Tray menu.** The menu lists the start entries, the disabled label
-      lines, separators and Quit. Renaming or archiving a task updates it
+- [ ] **Tray menu.** Idle, it opens with a "Start a Timer" header and the
+      tasks to start (a star on favorites), Choose Task…; with a timer, the
+      task as its header, Pause or Resume, Stop and a Switch Task submenu;
+      then Today, This Week and the next withdrawal, Open TaskMint,
+      Settings… and Quit TaskMint. Each item does what it says (the rows open
+      Home, Payouts and Settings). Renaming or archiving a task updates it
       without a restart.
-- [ ] **Tray icon.** On macOS the menu-bar icon is the one-color leaf, black
-      on a light menu bar and white on a dark one; on Windows and Linux it's
-      the app icon.
-- [ ] **Tray status.** While a timer runs, the tooltip names the task and its
-      time, and on macOS the elapsed time shows beside the icon. Stopping
-      clears that title.
+- [ ] **Tray menu on macOS** (platform/macos_tray.rs). The headers are
+      macOS's small section headers, the rows' figures are a second, smaller
+      line, and the items have their SF Symbols where macOS draws menu
+      images (macOS 27.2 draws none, for any app's status menu). Left open
+      while a timer runs, Today's money counts up by the cent without the
+      menu closing or changing width. Clicking the figures beside the icon
+      opens the menu as the icon does. On Windows and Linux the second line
+      follows the title on the same line.
+- [ ] **Tray icon.** On macOS the menu-bar icon is the one-color leaf, about
+      as tall as the system's icons beside it, black on a light menu bar and
+      white on a dark one; on Windows and Linux it's the app icon.
+- [ ] **Tray status.** While a timer runs, the tooltip names the task and
+      says it's running, and on macOS today's time and money show beside the
+      icon (`3:12 · ~$400`) without nudging the icons beside it as they
+      count. Paused, the icon and title dim. Stopping clears the title.
 - [ ] **Tray double-click** (Windows and Linux) shows the window.
 - [ ] **Version.** The capture server's `/api/health` reports the version in
       `apps/desktop/package.json`.
-- [ ] **Tray names.** A task named `R&D` reads `R&D` in the tray (running
-      line and Start submenu).
+- [ ] **Tray names.** A task named `R&D` reads `R&D` in the tray (its header
+      while it runs, and the tasks to start).
 
 ## The menu bar (app.rs, platform/os.rs)
 

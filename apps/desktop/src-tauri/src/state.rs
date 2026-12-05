@@ -8,7 +8,7 @@ use crate::headless::Shared;
 use crate::platform::Platform;
 use crate::store::JsonFileStore;
 use crate::timer_notice::TimerNoticeState;
-use crate::tray::model::{TrayMenu, TrayStatus};
+use crate::tray::model::{TrayLine, TrayMenu, TrayStatus, TrayToday};
 use std::ops::Deref;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use taskmint_core::idle::IdleState;
@@ -64,9 +64,11 @@ pub struct Shell {
     idle: Mutex<IdleState>,
     // Which OS notifications the user allows (mirrored from the app).
     notification_prefs: Mutex<NotificationPrefs>,
-    // The tray's line about the next withdrawal (the app works it out and
-    // sends it; the money math lives there). In memory only.
-    tray_withdrawal: Mutex<Option<String>>,
+    // The tray's figures: today's and this week's, and the next withdrawal
+    // (the app works them out and sends them; the money math lives there).
+    // In memory only.
+    tray_today: Mutex<Option<TrayToday>>,
+    tray_withdrawal: Mutex<Option<TrayLine>>,
     // What the notification the user last tapped opens, until the app takes
     // it (notifications::take_opened). In memory only.
     opened_notification: Mutex<Option<MenuCommand>>,
@@ -142,6 +144,7 @@ impl AppState {
                 app_menu: Mutex::new(None),
                 idle: Mutex::new(IdleState::default()),
                 notification_prefs: Mutex::new(NotificationPrefs::default()),
+                tray_today: Mutex::new(None),
                 tray_withdrawal: Mutex::new(None),
                 opened_notification: Mutex::new(None),
                 timer_notice: Mutex::new(TimerNoticeState::default()),
@@ -184,10 +187,16 @@ impl Shell {
     accessors!(with_tray, with_tray_mut, tray, TrayShown);
     accessors!(with_app_menu, with_app_menu_mut, app_menu, Option<AppMenu>);
     accessors!(
+        with_tray_today,
+        with_tray_today_mut,
+        tray_today,
+        Option<TrayToday>
+    );
+    accessors!(
         with_tray_withdrawal,
         with_tray_withdrawal_mut,
         tray_withdrawal,
-        Option<String>
+        Option<TrayLine>
     );
     accessors!(
         with_timer_notice,

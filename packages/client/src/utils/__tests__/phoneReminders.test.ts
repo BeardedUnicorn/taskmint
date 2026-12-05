@@ -64,8 +64,8 @@ describe('longRunAlarm', () => {
       id: LONG_RUN_REMINDER_ID,
       atMs: START + 10 * MINUTE + 4 * HOUR,
       kind: 'longRun',
-      title: 'Still working?',
-      body: "Writing's timer has been running for 4h 0m.",
+      title: 'Still working on Writing?',
+      body: 'Its timer has been running for 4h 0m.',
     });
   });
 
@@ -85,9 +85,9 @@ describe('dailySummaryAlarm', () => {
       atMs: new Date(2026, 10, 13, 18, 0).getTime(),
       kind: 'dailySummary',
       // 1 PM to 6 PM, less the 10 minutes paused
-      title: 'Today: 4h 50m tracked',
+      title: 'Today: 4h 50m · $96.67',
     });
-    expect(alarm!.body).toBe('$96.67 earned across 1 task · 97% of your $100.00 daily goal · a timer is still running');
+    expect(alarm!.body).toBe('1 task · 97% of your $100.00 daily goal · a timer is still running');
     // With the weekly goal too, the week so far
     const weekly = dailySummaryAlarm({
       sessions: working(),
@@ -98,7 +98,7 @@ describe('dailySummaryAlarm', () => {
       nowMs: NOW,
     });
     expect(weekly!.body).toBe(
-      '$96.67 earned across 1 task · 97% of your $100.00 daily goal · 19% of your $500.00 weekly goal · a timer is still running'
+      '1 task · 97% of your $100.00 daily goal · 19% of your $500.00 weekly goal · a timer is still running'
     );
   });
 
@@ -121,13 +121,13 @@ describe('goalMilestoneAlarms', () => {
       [GOAL_MILESTONE_ID + 3, at(19, 25)],
     ]);
     expect(alarms.map(alarm => alarm?.title)).toEqual([
-      'Halfway to your goal!',
-      "You're 75% there!",
-      'Goal Achieved!',
-      'Goal CRUSHED!',
+      "Halfway to today's goal",
+      "75% of today's goal",
+      "Today's goal reached",
+      "Past today's goal",
     ]);
-    expect(alarms[0]).toMatchObject({ kind: 'goalMilestone', body: expect.stringContaining('$50.00 of your $100.00') });
-    expect(alarms[3]!.body).toContain('exceeded your daily target by $25.00');
+    expect(alarms[0]).toMatchObject({ kind: 'goalMilestone', body: '$50.00 of $100.00 earned.' });
+    expect(alarms[3]!.body).toBe('$125.00 earned, $25.00 over.');
   });
 
   it('leaves out milestones already announced or reached, and those past midnight', () => {
@@ -175,8 +175,8 @@ describe('goalMilestoneAlarms', () => {
       [WEEKLY_GOAL_MILESTONE_ID + 2, saturday(14, 10)],
       [WEEKLY_GOAL_MILESTONE_ID + 3, saturday(20, 25)],
     ]);
-    expect(alarms[0]).toMatchObject({ kind: 'weeklyGoalMilestone', title: 'Halfway to your weekly goal!' });
-    expect(alarms[3]!.body).toContain('exceeded your weekly target by $125.00');
+    expect(alarms[0]).toMatchObject({ kind: 'weeklyGoalMilestone', title: "Halfway to this week's goal" });
+    expect(alarms[3]!.body).toBe('$625.00 earned, $125.00 over.');
 
     // Announced this week already; and from Saturday night, Sunday is a new week
     expect(
