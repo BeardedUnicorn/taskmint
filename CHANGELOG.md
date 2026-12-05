@@ -8,6 +8,12 @@ patch fixes things.
 `pnpm release` writes each section from the change notes in `changes/`
 (see [changes/README.md](changes/README.md)). Settings → About shows this file.
 
+## 4.19.1 – 2026-12-05
+
+### Fixed
+
+- A timer still running past midnight no longer drops to 0:00 and $0: the Android lock-screen notification, the Today widget and the Mac menu bar's figures show the session's time and money ("This session"), still counting, until the timer stops.
+
 ## 4.19.0 – 2026-12-05
 
 ### Changed
