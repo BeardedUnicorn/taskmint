@@ -28,7 +28,9 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use taskmint_core::contract::launch::{PAUSE, RESUME, START_TASK};
+use taskmint_core::model::{Task, TaskSession, TimerInstance};
 use taskmint_core::sessions::start::{live_timer, LiveTimer};
+use taskmint_core::timer::compute_final_duration;
 use taskmint_core::workspace::Workspace;
 use taskmint_core::DayZone;
 
@@ -91,6 +93,108 @@ pub struct ActedTimer {
     /// Whether its time is today's: a timer's whole time belongs to the day
     /// it started, so one begun on an earlier day adds nothing to today.
     pub began_today: bool,
+    /// The local day (YYYY-MM-DD) it began: its time's day.
+    pub day: String,
+    /// Its session's time and money: what the phone shows once the timer
+    /// has run past midnight.
+    pub session: ActedSession,
+}
+
+/// The live timer's session's time and money, as the page works them out
+/// (todayWidget.ts sessionCount: Home's "This session"). Only the live
+/// timer grows them: a session runs one timer at a time.
+#[derive(Debug, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ActedSession {
+    pub time_ms: u64,
+    /// Its money, in cents.
+    pub cents: i64,
+    /// What its other timers came to, in cents.
+    pub base_cents: i64,
+    /// What the live timer adds an hour, in cents; None without a rate.
+    pub per_hour_cents: Option<i64>,
+}
+
+const HOUR_MS: f64 = 3_600_000.0;
+
+/// A rate as the page takes one: a positive number, else none (0).
+fn positive(rate: Option<f64>) -> f64 {
+    rate.filter(|rate| rate.is_finite() && *rate > 0.0)
+        .unwrap_or(0.0)
+}
+
+/// What a session's timer earns an hour, as utils/earnings.ts instanceRate
+/// has it: its own task's rate (a timer on another task than the session's
+/// carries one), else the session's, else its task's in the task list (by
+/// id, else by name: older data).
+fn rate_of(session: &TaskSession, instance: &TimerInstance, tasks: &[Task]) -> f64 {
+    let (own, id, name) = match &instance.task {
+        Some(task) => (task.hourly_rate, &task.task_id, &task.task_name),
+        None => (session.hourly_rate, &session.task_id, &session.task_name),
+    };
+    let listed = tasks
+        .iter()
+        .filter(|task| &task.id == id || &task.name == name)
+        .min_by_key(|task| &task.id != id)
+        .and_then(|task| task.hourly_rate);
+    match positive(own) {
+        rate if rate > 0.0 => rate,
+        _ => positive(listed),
+    }
+}
+
+/// A timer's time at `now` (timerHelpers.ts getInstanceElapsedMs).
+fn elapsed_of(instance: &TimerInstance, now: DateTime<Utc>) -> u64 {
+    if !instance.is_running && !instance.is_paused {
+        return instance.duration.unwrap_or(0);
+    }
+    let paused_at = if instance.is_paused {
+        instance.paused_at
+    } else {
+        None
+    };
+    compute_final_duration(
+        instance.start_time,
+        instance.paused_duration.unwrap_or(0),
+        paused_at,
+        now,
+    )
+    .0
+}
+
+/// The live timer's day and its session's time and money at `now`.
+fn session_of(
+    workspace: &Workspace,
+    live: &LiveTimer,
+    now: DateTime<Utc>,
+) -> (String, ActedSession) {
+    let tasks = workspace.tasks();
+    let mut day = String::new();
+    let mut acted = ActedSession::default();
+    let (mut others, mut earns) = (0.0, 0.0);
+    let theirs = |session: &&TaskSession| {
+        session
+            .timer_instances
+            .iter()
+            .any(|instance| instance.id == live.instance_id)
+    };
+    for session in workspace.sessions.iter().filter(theirs) {
+        for instance in &session.timer_instances {
+            let ms = elapsed_of(instance, now);
+            let rate = rate_of(session, instance, &tasks);
+            acted.time_ms += ms;
+            if instance.id == live.instance_id {
+                day = DayZone::Local.day(instance.start_time);
+                earns = ms as f64 / HOUR_MS * rate;
+                acted.per_hour_cents = (rate > 0.0).then(|| (rate * 100.0).round() as i64);
+            } else {
+                others += ms as f64 / HOUR_MS * rate;
+            }
+        }
+    }
+    acted.base_cents = (others * 100.0).round() as i64;
+    acted.cents = ((others + earns) * 100.0).round() as i64;
+    (day, acted)
 }
 
 /// What a button's action came to.
@@ -102,15 +206,6 @@ pub struct Acted {
     pub done: bool,
     /// None when nothing runs or waits paused.
     pub timer: Option<ActedTimer>,
-}
-
-fn began_today(workspace: &Workspace, live: &LiveTimer, now: DateTime<Utc>) -> bool {
-    workspace
-        .sessions
-        .iter()
-        .flat_map(|session| &session.timer_instances)
-        .filter(|instance| instance.id == live.instance_id)
-        .any(|instance| DayZone::Local.day(instance.start_time) == DayZone::Local.day(now))
 }
 
 /// Runs a button's `action` (contract::launch's pause, resume and
@@ -164,12 +259,17 @@ pub fn act(backend: &LocalBackend, now: DateTime<Utc>, action: &str) -> Acted {
             None => false,
         },
     };
-    let timer = live().map(|live| ActedTimer {
-        counting_from_ms: TimerNotice::of(&live, now)
-            .counting_from
-            .map(|from| from.timestamp_millis()),
-        began_today: backend.read(|workspace| began_today(workspace, &live, now)),
-        task: live.task_name,
+    let timer = live().map(|live| {
+        let (day, session) = backend.read(|workspace| session_of(workspace, &live, now));
+        ActedTimer {
+            counting_from_ms: TimerNotice::of(&live, now)
+                .counting_from
+                .map(|from| from.timestamp_millis()),
+            began_today: day == DayZone::Local.day(now),
+            day,
+            session,
+            task: live.task_name,
+        }
     });
     Acted { done, timer }
 }
@@ -239,19 +339,24 @@ mod tests {
         opened
     }
 
-    fn running(task: &str, from: DateTime<Utc>) -> Option<ActedTimer> {
+    /// A timer begun today, at no rate, whose session has `minutes` of time.
+    fn running(task: &str, from: DateTime<Utc>, minutes: u64) -> Option<ActedTimer> {
         Some(ActedTimer {
             task: task.to_string(),
             counting_from_ms: Some(from.timestamp_millis()),
             began_today: true,
+            day: DayZone::Local.day(started_at()),
+            session: ActedSession {
+                time_ms: minutes * 60_000,
+                ..ActedSession::default()
+            },
         })
     }
 
-    fn paused(task: &str) -> Option<ActedTimer> {
+    fn paused(task: &str, minutes: u64) -> Option<ActedTimer> {
         Some(ActedTimer {
-            task: task.to_string(),
             counting_from_ms: None,
-            began_today: true,
+            ..running(task, started_at(), minutes).unwrap()
         })
     }
 
@@ -260,7 +365,7 @@ mod tests {
         let o = opened();
         let acted = o.act("start-task:t1");
         assert!(acted.done);
-        assert_eq!(acted.timer, running("Writing", o.now()));
+        assert_eq!(acted.timer, running("Writing", o.now(), 0));
     }
 
     #[test]
@@ -285,7 +390,7 @@ mod tests {
         o.advance(Duration::minutes(10));
         let acted = o.act(PAUSE);
         assert!(acted.done);
-        assert_eq!(acted.timer, paused("Writing"));
+        assert_eq!(acted.timer, paused("Writing", 10));
         // Pausing what's paused already leaves it so
         assert!(o.act(PAUSE).done);
 
@@ -295,7 +400,7 @@ mod tests {
         // Ten minutes ran before the pause
         assert_eq!(
             acted.timer,
-            running("Writing", o.now() - Duration::minutes(10))
+            running("Writing", o.now() - Duration::minutes(10), 10)
         );
         // Resuming what runs already leaves it running
         assert!(o.act(RESUME).done);
@@ -346,12 +451,13 @@ mod tests {
         o.advance(Duration::minutes(1));
         assert!(o.act("start-task:t3").done);
         o.advance(Duration::minutes(5));
-        // Editing stops, and Writing, still paused, is the live timer again
+        // Editing stops, and Writing, still paused, is the live timer again:
+        // the session has both's time
         assert_eq!(
             o.act(STOP),
             Acted {
                 done: true,
-                timer: paused("Writing")
+                timer: paused("Writing", 15)
             }
         );
     }
@@ -364,7 +470,115 @@ mod tests {
         o.advance(Duration::days(3));
         let acted = o.act(PAUSE);
         assert!(acted.done);
-        assert!(!acted.timer.unwrap().began_today);
+        let timer = acted.timer.unwrap();
+        assert!(!timer.began_today);
+        // So the phone shows its session's, which has all three days
+        assert_eq!(timer.day, DayZone::Local.day(started_at()));
+        assert_eq!(timer.session.time_ms, 3 * 24 * 60 * 60_000);
+    }
+
+    #[test]
+    fn the_session_has_its_timers_time_and_money_at_their_own_rates() {
+        let o = opened();
+        o.call(
+            "set_app_record",
+            json!({ "key": "predefinedTasks", "value": [
+                { "id": "t1", "name": "Writing", "hourlyRate": 30, "createdAt": "x", "updatedAt": "x" },
+                { "id": "t3", "name": "Review", "hourlyRate": 20, "createdAt": "x", "updatedAt": "x" },
+                { "id": "t4", "name": "Chores", "createdAt": "x", "updatedAt": "x" }
+            ] }),
+        );
+        // An earlier day's session on Chores: not this one
+        o.act("start-task:t4");
+        o.advance(Duration::days(1));
+        // Writing an hour ($30), then Review half an hour ($10), in one session
+        o.act("start-task:t1");
+        o.advance(Duration::hours(1));
+        o.act("start-task:t3");
+        o.advance(Duration::minutes(30));
+        let acted = o.act("start-task:t1");
+        assert_eq!(
+            acted.timer.unwrap().session,
+            ActedSession {
+                time_ms: 90 * 60_000,
+                cents: 4_000,
+                base_cents: 4_000,
+                per_hour_cents: Some(3_000),
+            }
+        );
+        // The live timer's money grows it: two hours of Writing on
+        o.advance(Duration::hours(2));
+        let acted = o.act(PAUSE);
+        assert_eq!(
+            acted.timer.unwrap().session,
+            ActedSession {
+                time_ms: 210 * 60_000,
+                cents: 10_000,
+                base_cents: 4_000,
+                per_hour_cents: Some(3_000),
+            }
+        );
+        // A task with no rate in a session of its own
+        o.advance(Duration::days(1));
+        let acted = o.act("start-task:t4");
+        assert_eq!(acted.timer.unwrap().session, ActedSession::default());
+    }
+
+    #[test]
+    fn a_rate_is_the_timers_own_else_the_sessions_else_its_tasks() {
+        let session = |rate: Option<f64>| TaskSession {
+            hourly_rate: rate,
+            ..serde_json::from_value(json!({
+                "id": "s", "taskId": "t1", "taskName": "Writing", "timerInstances": [],
+                "totalDuration": 0, "isActive": true, "date": "2026-03-02",
+                "createdAt": "x", "updatedAt": "x"
+            }))
+            .unwrap()
+        };
+        let instance = |task: Value| -> TimerInstance {
+            serde_json::from_value(json!({
+                "id": "i", "sessionId": "s", "startTime": "2026-03-02T15:00:00Z",
+                "isRunning": false, "isPaused": false, "task": task,
+                "createdAt": "x", "updatedAt": "x"
+            }))
+            .unwrap()
+        };
+        let task = |id: &str, name: &str, rate: Option<f64>| Task {
+            id: id.to_string(),
+            name: name.to_string(),
+            hourly_rate: rate,
+            default_note_template_id: None,
+            is_archived: false,
+            is_favorite: false,
+            created_at: "x".to_string(),
+            updated_at: "x".to_string(),
+        };
+        let tasks = [
+            task("old", "Writing", Some(10.0)),
+            task("t1", "Writing", Some(30.0)),
+            task("t3", "Review", Some(20.0)),
+        ];
+        let own = instance(json!(null));
+        // The session's own, else its task's (by id before name)
+        assert_eq!(rate_of(&session(Some(45.0)), &own, &tasks), 45.0);
+        assert_eq!(rate_of(&session(None), &own, &tasks), 30.0);
+        assert_eq!(rate_of(&session(Some(f64::NAN)), &own, &[]), 0.0);
+        // A timer on another task: its own rate, else that task's (by name in older data)
+        let review = |rate: Value, id: &str| {
+            instance(json!({ "taskId": id, "taskName": "Review", "hourlyRate": rate }))
+        };
+        assert_eq!(
+            rate_of(&session(Some(45.0)), &review(json!(25), "t3"), &tasks),
+            25.0
+        );
+        assert_eq!(
+            rate_of(&session(Some(45.0)), &review(json!(null), "gone"), &tasks),
+            20.0
+        );
+        assert_eq!(
+            rate_of(&session(Some(45.0)), &review(json!(-5), "t3"), &[]),
+            0.0
+        );
     }
 
     #[test]
@@ -378,7 +592,7 @@ mod tests {
         std::fs::remove_file(&o._dir.0).unwrap();
         std::fs::create_dir_all(&o._dir.0).unwrap();
         assert!(!acted.done);
-        assert_eq!(acted.timer, running("Writing", o.now()));
+        assert_eq!(acted.timer, running("Writing", o.now(), 0));
     }
 
     #[test]

@@ -22,9 +22,15 @@ pub(crate) fn snapshot(state: &AppState) -> TraySnapshot {
         .read(|workspace| TraySnapshot::read(workspace, idle_paused.as_deref(), now));
     // Yesterday's figures until the app sends today's: not today's
     let today = DayZone::Local.day(now);
-    snapshot.today = state
-        .with_tray_today(|figures| figures.clone())
-        .filter(|figures| figures.day == today);
+    let figures = state.with_tray_today(|figures| figures.clone());
+    // The live timer's session's once the timer has run past midnight,
+    // whichever day the figures were sent on
+    snapshot.session = figures
+        .as_ref()
+        .and_then(|figures| figures.session.as_ref())
+        .filter(|session| session.day < today)
+        .map(|session| session.count.clone());
+    snapshot.today = figures.filter(|figures| figures.day == today);
     snapshot.withdrawal = state.with_tray_withdrawal(|line| line.clone());
     snapshot
 }
@@ -153,7 +159,7 @@ mod tests {
     use super::*;
     use crate::platform::Platform;
     use crate::testing::{fixture, Fixture};
-    use model::{TrayEarning, TrayItem, TrayMenu, TrayToday, TrayWeek};
+    use model::{TrayCount, TrayEarning, TrayItem, TrayMenu, TraySession, TrayToday, TrayWeek};
     use serde_json::json;
     use taskmint_core::idle::IdlePause;
 
@@ -194,27 +200,35 @@ mod tests {
         f.platform.recorded().menus.last().cloned().unwrap()
     }
 
-    /// Today's figures as the app sends them: an hour in at $120/h since
-    /// the fixture's clock read now, for `day`.
-    fn figures(f: &Fixture, day: String) -> TrayToday {
+    /// `hours` in at $120/h since the fixture's clock read now.
+    fn counting(f: &Fixture, hours: f64) -> TrayCount {
         let now_ms = (f.state.clock)().timestamp_millis() as f64;
-        TrayToday {
-            day,
+        TrayCount {
             money: "~$120".to_string(),
-            counting_from_ms: Some(now_ms - 3_600_000.0),
+            counting_from_ms: Some(now_ms - hours * 3_600_000.0),
             time_ms: None,
             earning: Some(TrayEarning {
                 base_cents: 0.0,
                 per_hour_cents: 12_000.0,
-                from_ms: now_ms - 3_600_000.0,
+                from_ms: now_ms - hours * 3_600_000.0,
             }),
             money_cents: None,
+        }
+    }
+
+    /// Today's figures as the app sends them: an hour in at $120/h since
+    /// the fixture's clock read now, for `day`.
+    fn figures(f: &Fixture, day: String) -> TrayToday {
+        TrayToday {
+            day,
+            count: counting(f, 1.0),
             goal_percent: None,
             week: TrayWeek {
                 money: "~$120".to_string(),
                 time: "1h 0m".to_string(),
                 goal_percent: None,
             },
+            session: None,
         }
     }
 
@@ -280,6 +294,48 @@ mod tests {
         sync(&f.state);
         assert_eq!(f.platform.recorded().menus.len(), menus + 1);
         assert_eq!(f.platform.recorded().statuses.last().unwrap().title, None);
+    }
+
+    #[test]
+    fn past_midnight_the_title_counts_the_sessions_figures() {
+        let f = with_tasks();
+        assert!(start(&f.state));
+        start_writing(&f);
+        let title = || f.platform.recorded().statuses.last().unwrap().title.clone();
+        let sent = |day: String, session_day: &str| {
+            let session = TraySession {
+                day: session_day.to_string(),
+                count: counting(&f, 2.0),
+            };
+            let figures = TrayToday {
+                session: Some(Box::new(session)),
+                ..figures(&f, day)
+            };
+            f.state
+                .with_tray_today_mut(|current| *current = Some(figures));
+            sync(&f.state);
+        };
+        // Sent yesterday, with the session its timer began then: the
+        // session's two hours, though yesterday's figures aren't today's
+        sent("2000-01-01".to_string(), "2000-01-01");
+        assert_eq!(title(), Some("2:00 · ~$240".to_string()));
+        // The new day's sent: still the session's, and today's in the menu
+        sent(today(&f), "2000-01-01");
+        assert_eq!(title(), Some("2:00 · ~$240".to_string()));
+        assert_eq!(
+            last_menu(&f)
+                .0
+                .iter()
+                .filter_map(|item| match item {
+                    TrayItem::Action { id, detail, .. } if id == "open_today" => detail.clone(),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            ["1h 0m · ~$120.00"]
+        );
+        // A session whose timer began today: today's
+        sent(today(&f), &today(&f));
+        assert_eq!(title(), Some("1:00 · ~$120".to_string()));
     }
 
     #[test]

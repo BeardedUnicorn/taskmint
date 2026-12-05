@@ -56,7 +56,22 @@ describe('todayWidget', () => {
         goalPercent: 64,
         week: { money: '~$310', time: '14h 20m', goalPercent: 31 },
       },
-      timer: { task: 'Writing', countingFromMs: NOW - 50 * MINUTE, perHourCents: 3_000 },
+      timer: {
+        task: 'Writing',
+        countingFromMs: NOW - 50 * MINUTE,
+        perHourCents: 3_000,
+        // Begun today, so the phone shows today's figures: its session's are for after midnight
+        day: TODAY,
+        session: {
+          money: '~$25',
+          time: '50m',
+          countingFromMs: NOW - 50 * MINUTE,
+          timeMs: null,
+          earning: { baseCents: 0, perHourCents: 3_000, fromMs: NOW - 50 * MINUTE },
+          moneyCents: null,
+          perHourCents: 3_000,
+        },
+      },
       // What the phone's Start button would begin: the task used last
       start: { taskId: 't', task: 'Writing', perHourCents: 3_000 },
     });
@@ -146,7 +161,98 @@ describe('todayWidget', () => {
     });
     const overnight = todayWidget(payout(), goal, [sinceYesterday], week, TASKS, weeklyGoal);
     expect(overnight.today).toMatchObject(still);
-    expect(overnight.timer).toMatchObject({ task: 'Writing', countingFromMs: NOW - 20 * 60 * MINUTE });
+    // So the phone shows its session's, counting on, once the timer's day isn't its today
+    expect(overnight.timer).toMatchObject({
+      task: 'Writing',
+      countingFromMs: NOW - 20 * 60 * MINUTE,
+      day: '2026-11-12',
+      session: {
+        money: '~$600',
+        time: '20h 0m',
+        countingFromMs: NOW - 20 * 60 * MINUTE,
+        timeMs: null,
+        earning: { baseCents: 0, perHourCents: 3_000, fromMs: NOW - 20 * 60 * MINUTE },
+        moneyCents: null,
+      },
+    });
+  });
+
+  it("gives the live timer's session as Home's This session has it: its other timers at their own rates", () => {
+    // Since 11 PM yesterday, after an hour of Writing ($30) and half an hour of Review ($20) in the same session
+    const overnight = (paused: boolean, tasks = TASKS) =>
+      todayWidget(
+        payout(),
+        goal,
+        [
+          createMockTaskSession({
+            taskId: 't',
+            taskName: 'Writing',
+            date: '2026-11-12',
+            isActive: true,
+            timerInstances: [
+              createMockTimerInstance({
+                id: 'writing',
+                startTime: new Date(NOW - 18 * 60 * MINUTE).toISOString(),
+                duration: 60 * MINUTE,
+              }),
+              createMockTimerInstance({
+                id: 'review',
+                startTime: new Date(NOW - 16 * 60 * MINUTE).toISOString(),
+                duration: 30 * MINUTE,
+                task: { taskId: 'u', taskName: 'Review', hourlyRate: 20 },
+              }),
+              createMockTimerInstance({
+                id: 'live',
+                startTime: new Date(NOW - 15 * 60 * MINUTE).toISOString(),
+                isRunning: !paused,
+                isPaused: paused,
+                pausedAt: paused ? new Date(NOW - 60 * MINUTE).toISOString() : undefined,
+              }),
+            ],
+          }),
+        ],
+        week,
+        tasks,
+        weeklyGoal
+      ).timer;
+
+    // $40 before the live timer, which adds $30 an hour: 15 hours so far
+    expect(overnight(false)).toMatchObject({
+      day: '2026-11-12',
+      session: {
+        money: '~$490',
+        time: '16h 30m',
+        countingFromMs: NOW - 990 * MINUTE,
+        timeMs: null,
+        earning: { baseCents: 4_000, perHourCents: 3_000, fromMs: NOW - 15 * 60 * MINUTE },
+        moneyCents: null,
+        perHourCents: 3_000,
+      },
+    });
+    // Paused an hour ago: it stands still, and Resume would grow it at the timer's rate
+    expect(overnight(true)?.session).toEqual({
+      money: '~$460',
+      time: '15h 30m',
+      countingFromMs: null,
+      timeMs: 930 * MINUTE,
+      earning: null,
+      moneyCents: 46_000,
+      perHourCents: 3_000,
+    });
+    // With no rate for the live timer, only the others' money, standing still
+    expect(overnight(false, [])?.session).toMatchObject({
+      money: '~$10',
+      countingFromMs: NOW - 990 * MINUTE,
+      earning: null,
+      moneyCents: 1_000,
+      perHourCents: null,
+    });
+  });
+
+  it("keeps the session's figures put while its timer runs, so the snapshot doesn't change each second", () => {
+    const at = (nowMs: number) =>
+      todayWidget({ ...payout(), nowMs }, goal, [working(false)], week, TASKS, weeklyGoal).timer?.session;
+    expect(at(NOW + 1_000)).toEqual(at(NOW));
   });
 
   it('names a paused timer, the one paused last in any session, and leaves the goal out when there is none', () => {
@@ -173,6 +279,16 @@ describe('todayWidget', () => {
       countingFromMs: null,
       // (A task that isn't in the list has no rate)
       perHourCents: null,
+      day: TODAY,
+      session: {
+        money: '~$0',
+        time: '1h 25m',
+        countingFromMs: null,
+        timeMs: 85 * MINUTE,
+        earning: null,
+        moneyCents: 0,
+        perHourCents: null,
+      },
     });
   });
 

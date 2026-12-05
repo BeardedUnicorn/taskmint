@@ -1,6 +1,6 @@
 use super::*;
 use crate::backend::Clock;
-use crate::headless::{ActedTimer, Shared};
+use crate::headless::{ActedSession, ActedTimer, Shared};
 use crate::store::json_file::tests::TempDir;
 use crate::testing::start as started_at;
 use std::cell::RefCell;
@@ -11,6 +11,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use taskmint_core::contract::launch::{PAUSE, RESUME};
 use taskmint_core::sync::hash;
+use taskmint_core::DayZone;
 
 const DOCS: &str = "projects/demo/databases/(default)/documents";
 const EMULATOR: &str = "http://127.0.0.1:8085/v1/projects/demo/databases/(default)/documents";
@@ -341,11 +342,17 @@ fn session(notes: Option<&str>) -> String {
 
 const S1: &str = "session~s1";
 
+/// The Mac's Writing, paused at 15:00: ten minutes, at no rate.
 fn paused() -> Option<ActedTimer> {
     Some(ActedTimer {
         task: "Writing".to_string(),
         counting_from_ms: None,
         began_today: true,
+        day: DayZone::Local.day(started_at() - chrono::Duration::minutes(10)),
+        session: ActedSession {
+            time_ms: 600_000,
+            ..ActedSession::default()
+        },
     })
 }
 

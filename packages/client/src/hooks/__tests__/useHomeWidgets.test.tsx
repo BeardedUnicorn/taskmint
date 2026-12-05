@@ -123,6 +123,8 @@ describe('useHomeWidgets', () => {
       day: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
       money: '~$46',
       week: { goalPercent: 13 },
+      // And the running timer's session's, with the timer's day, for after midnight
+      session: { day: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), time: '50m', countingFromMs: NOW - 50 * MINUTE },
     });
     data.payout = payout({ cells: [cell({ estimatedCents: 9_900, trackedMs: 300 * MINUTE })] });
     rerender();
@@ -136,6 +138,11 @@ describe('useHomeWidgets', () => {
       expect(warn).toHaveBeenCalledWith("Failed to send the tray today's figures:", new Error('no tray'))
     );
     warn.mockRestore();
+
+    // No live timer, no session
+    state.sessions = [];
+    rerender();
+    expect(setToday.mock.lastCall?.[0]).toMatchObject({ money: '~$120', session: null });
   });
 
   it('tells the phone’s own sync whether the timer’s notification is wanted', () => {

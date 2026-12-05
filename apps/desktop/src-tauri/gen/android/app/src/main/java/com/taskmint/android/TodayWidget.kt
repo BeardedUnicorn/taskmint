@@ -16,7 +16,10 @@ class TodayWidget : TaskMintWidget() {
 
 /**
  * Today: today's money and time, the daily goal and the task being worked
- * on, from the snapshot's `today` and `timer`. While a timer runs, its task
+ * on, from the snapshot's `today` and `timer`. Once the live timer has run
+ * past midnight, its session's time and money instead ("This session"), as
+ * the timer's notification does: its time is the day it began's, so
+ * today's would leave it out (WidgetFigures.shown). While a timer runs, its task
  * and today's time are the big figures (widget_today_running), the time
  * counting when the timer began today, with the money earned today under
  * them, drawn again each second to the cent while TimerTicker runs, and
@@ -85,16 +88,22 @@ object TodayViews : WidgetKind {
     Widgets.content(views)
     val today = snapshot.getJSONObject("today")
     val now = System.currentTimeMillis()
-    // Only today's figures move with a running timer: once the day has
-    // gone (TaskMint closed since, and no other device publishing), they
+    // Today's figures, or the live timer's session's once it has run past
+    // midnight: they move with a running timer. Once the snapshot's day has
+    // gone (TaskMint closed since, and no other device publishing), today's
     // stand as they were written, under "Yesterday"
-    val current = snapshot.optString("day") == Widgets.today()
+    val shown = WidgetFigures.shown(snapshot, Widgets.today()) ?: WidgetFigures.Shown(WidgetFigures.Kind.PAST, today)
+    val figures = shown.figures
+    val session = shown.kind == WidgetFigures.Kind.SESSION
+    val current = shown.kind != WidgetFigures.Kind.PAST
     val growing = countingFrom != null && current
     // Beside a timer the money has its cents, as its notification's does (TimerTicker.toTheCent)
-    val money = WidgetFigures.todayMoney(today, growing, now, toTheCent = timer != null && TimerTicker.toTheCent(growing)) ?: ""
-    val time = today.getString("time")
-    val goal = today.whole("goalPercent")
-    Widgets.header(views, Widgets.dayLabel(context, snapshot.getString("day")), if (fit.narrow) null else Widgets.asOf(context, snapshot))
+    val money = WidgetFigures.todayMoney(figures, growing, now, toTheCent = timer != null && TimerTicker.toTheCent(growing)) ?: ""
+    val time = figures.getString("time")
+    // The daily goal is today's: not beside the session's figures
+    val goal = if (session) null else today.whole("goalPercent")
+    val title = if (session) context.getString(R.string.widget_session_label) else Widgets.dayLabel(context, snapshot.getString("day"))
+    Widgets.header(views, title, if (fit.narrow) null else Widgets.asOf(context, snapshot))
 
     views.setTextViewText(R.id.today_money, money)
     views.setContentDescription(R.id.today_money, Widgets.spoken(context, money))
@@ -148,15 +157,14 @@ object TodayViews : WidgetKind {
     button(context, views, action, press, spoken, iconOnly = oneRow || !fit.roomy, doing = doing)
 
     if (countingFrom != null) {
-      // The clock is today's time: counting from where the page says it
-      // would have started (a timer begun today), else stopped at what
-      // today has come to (one begun yesterday: its time is yesterday's).
-      // A Chronometer takes boot-relative time. Figures from a day gone by
-      // stand where they had counted to when they were written, as the
-      // money does.
-      val todayFrom = today.time("countingFromMs")
+      // The clock is today's time (or the session's): counting from where
+      // the page says it would have started, else stopped at what it has
+      // come to. A Chronometer takes boot-relative time. Figures from a day
+      // gone by stand where they had counted to when they were written, as
+      // the money does.
+      val todayFrom = figures.time("countingFromMs")
       val until = if (current) now else snapshot.optLong("updatedAtMs", now)
-      val todayMs = if (todayFrom != null) (until - todayFrom).coerceAtLeast(0) else today.time("timeMs") ?: 0
+      val todayMs = if (todayFrom != null) (until - todayFrom).coerceAtLeast(0) else figures.time("timeMs") ?: 0
       val base = SystemClock.elapsedRealtime() - todayMs
       val counts = todayFrom != null && current
       views.setChronometer(R.id.today_clock, base, null, counts)
@@ -181,7 +189,7 @@ object TodayViews : WidgetKind {
       views.setViewVisibility(R.id.today_clock_under, visible(under))
       if (!oneRow) views.setViewVisibility(R.id.today_clock, visible(!under))
       // The clock has today's time: beside the money, what it is
-      val earned = context.getString(if (current) R.string.widget_earned_today else R.string.widget_earned)
+      val earned = context.getString(if (current && !session) R.string.widget_earned_today else R.string.widget_earned)
       views.setTextViewText(R.id.today_time, earned)
       views.setTextViewText(R.id.today_time_under, earned)
     } else {
@@ -189,8 +197,13 @@ object TodayViews : WidgetKind {
       views.setChronometer(R.id.today_clock, SystemClock.elapsedRealtime(), null, false)
     }
     if (oneRow) {
-      // The row has no header to say whose day the figures are
-      val day = if (current) null else Widgets.dayLabel(context, snapshot.getString("day"))
+      // The row has no header to say whose figures they are
+      val day =
+        when {
+          session -> title
+          current -> null
+          else -> Widgets.dayLabel(context, snapshot.getString("day"))
+        }
       row(context, views, timer, countingFrom, money, time, goal, fit, day)
       // Its big figure (today's money, or the time standing still), as big as fits
       val room = Widgets.widthDp(context, fit, id) - ROW_PADDING_DP - buttonDp(fit, true) - (if (fit.narrow) 0f else ASIDE_DP)
@@ -297,7 +310,8 @@ object TodayViews : WidgetKind {
    * One row: today's time over the task while a timer runs (counting) or
    * waits paused ("Paused · its task"), or today's money over its time;
    * wide, the money earned today (or the goal) on the right. `day` names
-   * the day the figures are from once it isn't today ("Yesterday · 3h 12m").
+   * the day the figures are from once it isn't today ("Yesterday · 3h 12m"),
+   * or that they're the session's ("This session · Writing").
    */
   private fun row(
     context: Context,

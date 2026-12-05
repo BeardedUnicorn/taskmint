@@ -532,7 +532,7 @@ mod tests {
         assert_eq!(f.state.with_tray_today(|today| today.clone()), None);
         assert_eq!(
             run(&f, "set_tray_today", json!({ "today": { "day": day } })),
-            Err("Invalid arguments for set_tray_today: missing field `money`".to_string())
+            Err("Invalid arguments for set_tray_today: missing field `week`".to_string())
         );
     }
 

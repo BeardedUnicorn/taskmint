@@ -152,12 +152,12 @@ class WidgetFiguresTest {
   fun a_ticking_figure_is_drawn_as_todays_clock_turns_to_its_next_second() {
     val counting =
       json("""{ "today": { "countingFromMs": ${noon + 250}, "earning": { "baseCents": 0, "perHourCents": 1, "fromMs": $noon } } }""")
-    assertEquals(noon + 250, WidgetFigures.tickFrom(counting))
+    assertEquals(noon + 250, WidgetFigures.tickFrom(counting, "2026-11-18"))
     // Without today's clock, the running timer's own start
     val earning = json("""{ "today": { "countingFromMs": null, "earning": { "baseCents": 0, "perHourCents": 1, "fromMs": $noon } } }""")
-    assertEquals(noon, WidgetFigures.tickFrom(earning))
-    assertNull(WidgetFigures.tickFrom(json("""{ "today": { "countingFromMs": null, "earning": null } }""")))
-    assertNull(WidgetFigures.tickFrom(json("""{ "day": "2026-11-18" }""")))
+    assertEquals(noon, WidgetFigures.tickFrom(earning, "2026-11-18"))
+    assertNull(WidgetFigures.tickFrom(json("""{ "today": { "countingFromMs": null, "earning": null } }"""), "2026-11-18"))
+    assertNull(WidgetFigures.tickFrom(json("""{ "day": "2026-11-18" }"""), "2026-11-18"))
 
     assertEquals(noon + 1_250, WidgetFigures.nextTickAt(noon + 250, noon + 300))
     assertEquals(noon + 1_250, WidgetFigures.nextTickAt(noon + 250, noon + 1_249))
@@ -453,6 +453,129 @@ class WidgetFiguresTest {
     assertTrue(WidgetFigures.takes(figures("2026-11-18", "America/New_York"), written, mine, 0))
   }
 
+  // ----- Past midnight: the session's figures -----
+
+  /**
+   * Writing, begun yesterday (11-18) and still running: today's figures are
+   * the new day's (written after midnight), or yesterday's (`snapshotDay`,
+   * written before). Its session has had three hours, $40 of them before
+   * this timer, which has run two at $60 an hour.
+   */
+  private fun overnight(snapshotDay: String = "2026-11-19", session: Boolean = true, countingFrom: String = "${noon - 2 * hour}"): JSONObject {
+    val figures =
+      """
+      { "money": "~$160", "time": "3h 0m", "countingFromMs": ${noon - 3 * hour}, "timeMs": null,
+        "earning": { "baseCents": 4000, "perHourCents": 6000, "fromMs": ${noon - 2 * hour} },
+        "moneyCents": null, "perHourCents": 6000 }
+      """
+    return json(
+      """
+      { "day": "$snapshotDay",
+        "timer": { "task": "Writing", "countingFromMs": $countingFrom, "perHourCents": 6000, "day": "2026-11-18",
+                   "session": ${if (session) figures else "null"} },
+        "today": { "money": "$0", "time": "0m", "countingFromMs": null, "timeMs": 0, "earning": null, "moneyCents": 0 } }
+      """
+    )
+  }
+
+  @Test
+  fun past_the_timers_day_its_sessions_figures_are_shown() {
+    val after = "2026-11-19"
+    // Written after midnight, or before it and not since
+    for (written in listOf(overnight(), overnight(snapshotDay = "2026-11-18"))) {
+      val shown = WidgetFigures.shown(written, after)!!
+      assertEquals(WidgetFigures.Kind.SESSION, shown.kind)
+      assertEquals("3h 0m", shown.figures.getString("time"))
+      assertEquals("~$160", WidgetFigures.todayMoney(shown.figures, running = true, now = noon))
+    }
+    // On the timer's own day, today's
+    assertEquals(WidgetFigures.Kind.TODAY, WidgetFigures.shown(overnight(snapshotDay = "2026-11-18"), "2026-11-18")!!.kind)
+    // Without a session (an older TaskMint's figures): today's, or the day gone by's
+    assertEquals(WidgetFigures.Kind.TODAY, WidgetFigures.shown(overnight(session = false), after)!!.kind)
+    assertEquals(
+      WidgetFigures.Kind.PAST,
+      WidgetFigures.shown(overnight(snapshotDay = "2026-11-18", session = false), after)!!.kind
+    )
+    assertEquals(WidgetFigures.Kind.PAST, WidgetFigures.shown(running("2026-11-18", 6_000), after)!!.kind)
+    assertNull(WidgetFigures.shown(null, after))
+    assertNull(WidgetFigures.shown(json("""{ "day": "$after", "timer": null }"""), after))
+  }
+
+  @Test
+  fun the_sessions_money_ticks_past_midnight() {
+    val after = "2026-11-19"
+    assertTrue(WidgetFigures.ticks(overnight(), after))
+    assertTrue(WidgetFigures.ticks(overnight(snapshotDay = "2026-11-18"), after))
+    // $160.00 at $60 an hour: the next dollar half a minute off, drawn at most once a minute
+    assertEquals(noon + minute, WidgetFigures.nextDollarAt(overnight(), noon, after))
+    // Drawn as the session's clock turns
+    assertEquals(noon - 3 * hour, WidgetFigures.tickFrom(overnight(), after))
+    // Paused, it stands still
+    assertFalse(WidgetFigures.ticks(overnight(countingFrom = "null"), after))
+  }
+
+  @Test
+  fun a_buttons_action_brings_the_timers_session_with_it() {
+    val after = "2026-11-19"
+    // Paused past midnight, before the page has written the new day's figures
+    val pause =
+      acted(
+        """
+        { "task": "Writing", "countingFromMs": null, "beganToday": false, "day": "2026-11-18",
+          "session": { "timeMs": ${3 * hour + hour / 2}, "cents": 19000, "baseCents": 4000, "perHourCents": 6000 } }
+        """
+      )
+    val paused = WidgetFigures.afterAction(overnight(snapshotDay = "2026-11-18"), pause, noon + hour / 2, after)
+    val timer = paused.getJSONObject("timer")
+    assertEquals("2026-11-18", timer.getString("day"))
+    val session = timer.getJSONObject("session")
+    assertTrue(session.isNull("countingFromMs"))
+    assertTrue(session.isNull("earning"))
+    assertEquals(3 * hour + hour / 2, session.getLong("timeMs"))
+    assertEquals("3h 30m", session.getString("time"))
+    assertEquals(19_000, session.getInt("moneyCents"))
+    assertEquals("~$190", session.getString("money"))
+    assertEquals(6_000, session.getInt("perHourCents"))
+    assertEquals(WidgetFigures.Kind.SESSION, WidgetFigures.shown(paused, after)!!.kind)
+    assertFalse(WidgetFigures.ticks(paused, after))
+
+    // Resumed half an hour later: counting on from 3h 30m and $190
+    val resume =
+      acted(
+        """
+        { "task": "Writing", "countingFromMs": ${noon + hour - 5 * hour / 2}, "beganToday": false, "day": "2026-11-18",
+          "session": { "timeMs": ${3 * hour + hour / 2}, "cents": 19000, "baseCents": 4000, "perHourCents": 6000 } }
+        """
+      )
+    val resumed = WidgetFigures.afterAction(paused, resume, noon + hour, after)
+    val counting = resumed.getJSONObject("timer").getJSONObject("session")
+    assertEquals(noon + hour - (3 * hour + hour / 2), counting.getLong("countingFromMs"))
+    assertTrue(counting.isNull("timeMs"))
+    assertTrue(counting.isNull("moneyCents"))
+    assertEquals("~$190", WidgetFigures.todayMoney(counting, running = true, now = noon + hour))
+    assertEquals("~$220", WidgetFigures.todayMoney(counting, running = true, now = noon + 3 * hour / 2))
+    assertTrue(WidgetFigures.ticks(resumed, after))
+
+    // A timer with no rate counts its time, its money standing at the others'
+    val unpaid =
+      acted(
+        """
+        { "task": "Chores", "countingFromMs": $noon, "beganToday": false, "day": "2026-11-18",
+          "session": { "timeMs": ${2 * hour}, "cents": 4000, "baseCents": 4000, "perHourCents": null } }
+        """
+      )
+    val chores = WidgetFigures.afterAction(overnight(), unpaid, noon, after).getJSONObject("timer").getJSONObject("session")
+    assertEquals(noon - 2 * hour, chores.getLong("countingFromMs"))
+    assertTrue(chores.isNull("earning"))
+    assertEquals(4_000, chores.getInt("moneyCents"))
+    assertTrue(chores.isNull("perHourCents"))
+
+    // Stopped: no session, and the new day's figures as they were
+    val stopped = WidgetFigures.afterAction(resumed, acted("null"), noon + 2 * hour, after)
+    assertTrue(stopped.isNull("timer"))
+    assertEquals(WidgetFigures.Kind.PAST, WidgetFigures.shown(stopped, after)!!.kind)
+  }
+
   // ----- A timer button pressed on the phone -----
 
   private val day = "2026-11-18"
@@ -474,8 +597,14 @@ class WidgetFiguresTest {
   /** An object's fields as text, whatever order they're kept in. */
   private fun fields(of: JSONObject): Map<String, String> = of.keys().asSequence().associateWith { of.get(it).toString() }
 
+  /** Writing counting from `at` (a start, or a resume): its session as Headless.act says, without other timers. */
   private fun started(at: Long, beganToday: Boolean = true) =
-    acted("""{ "task": "Writing", "countingFromMs": $at, "beganToday": $beganToday }""")
+    acted(
+      """
+      { "task": "Writing", "countingFromMs": $at, "beganToday": $beganToday, "day": "${if (beganToday) day else "2026-11-17"}",
+        "session": { "timeMs": 0, "cents": 0, "baseCents": 0, "perHourCents": 6000 } }
+      """
+    )
 
   private val pausedTimer = acted("""{ "task": "Writing", "countingFromMs": null, "beganToday": true }""")
 
@@ -483,10 +612,13 @@ class WidgetFiguresTest {
   fun start_sets_todays_time_and_money_counting() {
     val after = WidgetFigures.afterAction(idle(), started(noon), noon, day)
     assertEquals(noon, after.getLong("updatedAtMs"))
+    val timer = after.getJSONObject("timer")
     assertEquals(
-      fields(json("""{ "task": "Writing", "countingFromMs": $noon, "perHourCents": 6000 }""")),
-      fields(after.getJSONObject("timer"))
+      fields(json("""{ "task": "Writing", "countingFromMs": $noon, "perHourCents": 6000, "day": "$day" }""")),
+      fields(JSONObject(timer.toString()).apply { remove("session") })
     )
+    // Its session, just begun, counts too (for after midnight)
+    assertEquals(noon, timer.getJSONObject("session").getLong("countingFromMs"))
     val today = after.getJSONObject("today")
     // Two hours stood: the clock counts from two hours ago
     assertEquals(noon - 2 * hour, today.getLong("countingFromMs"))
